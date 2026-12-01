@@ -6,7 +6,6 @@ import Icon from '../components/Icon.jsx'
 import ZoomableImage from '../components/ZoomableImage.jsx'
 import { useSelectedOrganization } from '../context/OrganizationContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
-import { useSnapshotMode } from '../context/SnapshotModeContext.jsx'
 import * as receiptsApi from '../api/receipts.js'
 import * as teamsApi from '../api/teams.js'
 import { formatMoney } from '../utils/format.js'
@@ -27,7 +26,6 @@ const stored = (key, fallback) => {
 
 export default function Folders() {
 	const { selected } = useSelectedOrganization()
-	const { isSnapshotMode } = useSnapshotMode()
 	const toast = useToast()
 
 	const [teams, setTeams] = useState([])
@@ -260,46 +258,42 @@ export default function Folders() {
 									<Icon name="sync" size={15} />
 									Refresh
 								</button>
-								{!isSnapshotMode && (
-									<>
-										<button type="button" className={button.secondary} onClick={simulateSync} title="Pull new receipts from the team's Drive folder">
-											<Icon name="sync" size={15} />
-											Sync Google Drive
-										</button>
-										<button
-											type="button"
-											className={button.warning}
-											disabled={receiptsNeedingAmount.length === 0}
-											title={receiptsNeedingAmount.length === 0 ? 'Every receipt has an amount' : 'Fill missing amounts one by one'}
-											onClick={() => setSettingAmounts(true)}
-										>
-											Set missing amounts ({receiptsNeedingAmount.length})
-										</button>
-										<button
-											type="button"
-											className={button.outline}
-											disabled={groupView}
-											title={groupView ? 'Switch to one-by-one to group receipts' : 'Combine selected receipts into a group'}
-											onClick={() => setGrouping(true)}
-										>
-											Group receipts
-										</button>
-										<button
-											type="button"
-											className={button.dangerSoft}
-											onClick={() => {
-												setSelecting(true)
-												setSelectedIds(new Set())
-											}}
-										>
-											Select for deletion
-										</button>
-										<button type="button" className={button.primary} onClick={() => setAdding(true)}>
-											<Icon name="plus" size={15} />
-											Add receipt
-										</button>
-									</>
-								)}
+								<button type="button" className={button.secondary} onClick={simulateSync} title="Pull new receipts from the team's Drive folder">
+									<Icon name="sync" size={15} />
+									Sync Google Drive
+								</button>
+								<button
+									type="button"
+									className={button.warning}
+									disabled={receiptsNeedingAmount.length === 0}
+									title={receiptsNeedingAmount.length === 0 ? 'Every receipt has an amount' : 'Fill missing amounts one by one'}
+									onClick={() => setSettingAmounts(true)}
+								>
+									Set missing amounts ({receiptsNeedingAmount.length})
+								</button>
+								<button
+									type="button"
+									className={button.outline}
+									disabled={groupView}
+									title={groupView ? 'Switch to one-by-one to group receipts' : 'Combine selected receipts into a group'}
+									onClick={() => setGrouping(true)}
+								>
+									Group receipts
+								</button>
+								<button
+									type="button"
+									className={button.dangerSoft}
+									onClick={() => {
+										setSelecting(true)
+										setSelectedIds(new Set())
+									}}
+								>
+									Select for deletion
+								</button>
+								<button type="button" className={button.primary} onClick={() => setAdding(true)}>
+									<Icon name="plus" size={15} />
+									Add receipt
+								</button>
 							</>
 						) : (
 							<>
@@ -379,7 +373,7 @@ export default function Folders() {
 				)}
 			</Panel>
 
-			{pendingReview.length > 0 && !isSnapshotMode && (
+			{pendingReview.length > 0 && (
 				<div className="mb-4 flex items-center justify-between gap-4 rounded-lg border border-line bg-brown-soft px-4 py-3">
 					<p className="text-[13px] font-bold text-brown">
 						{pendingReview.length} receipt{pendingReview.length === 1 ? '' : 's'} need duplicate review.

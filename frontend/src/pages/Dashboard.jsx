@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
-import { PageHeader, Panel, PanelHead, KpiCard, Pill, th, td, EmptyState } from '../components/ui.jsx'
+import { PageHeader, Panel, PanelHead, KpiCard, Pill, th, td } from '../components/ui.jsx'
 import { button } from '../components/button.js'
 import Icon from '../components/Icon.jsx'
 import { useSelectedOrganization } from '../context/OrganizationContext.jsx'
-import { useSnapshotMode } from '../context/SnapshotModeContext.jsx'
 import * as teamsApi from '../api/teams.js'
 import * as receiptsApi from '../api/receipts.js'
 import * as cashflowApi from '../api/cashflow.js'
@@ -13,7 +12,6 @@ const cache = new Map()
 
 export default function Dashboard({ goTo }) {
 	const { selected } = useSelectedOrganization()
-	const { isSnapshotMode } = useSnapshotMode()
 	const [data, setData] = useState(null)
 	const [updating, setUpdating] = useState(false)
 	const [stale, setStale] = useState(false)
@@ -53,25 +51,6 @@ export default function Dashboard({ goTo }) {
 	}, [selected])
 
 	if (!selected) return null
-
-	if (isSnapshotMode) {
-		return (
-			<>
-				<PageHeader eyebrow="Finance / Overview" title={`${selected.name} overview`} />
-				<EmptyState
-					icon="snapshot"
-					title="You are viewing a snapshot"
-					hint="The live overview is hidden while the snapshot is open. Exit the snapshot to see current figures."
-					action={
-						<button type="button" className={button.primary} onClick={() => goTo('snapshots')}>
-							Back to snapshots
-						</button>
-					}
-					className="rounded-[14px] border border-line"
-				/>
-			</>
-		)
-	}
 
 	if (!data) return <p className="py-10 text-center text-xs text-muted">Loading overview…</p>
 
@@ -224,7 +203,6 @@ export default function Dashboard({ goTo }) {
 						{[
 							'AI reads receipts but you approve every save.',
 							'Receipts without amounts do not count toward budgets yet.',
-							'Create a snapshot before big changes so you can compare later.',
 						].map((line) => (
 							<li key={line} className="flex items-start gap-2.5 border-t border-[rgba(119,82,52,0.16)] py-3 first:border-t-0 first:pt-0 text-[13px] leading-[1.55] text-brown-dark">
 								<span className="mt-1.5 size-2 shrink-0 rounded-[2px] bg-brown" />

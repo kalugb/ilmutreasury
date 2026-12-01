@@ -106,12 +106,6 @@ const paths = {
   spinner: (
     <circle cx="12" cy="12" r="8.5" className="origin-center [transform-box:fill-box]" />
   ),
-  snapshot: (
-    <>
-      <path d="M12 3l2.4 1.8 3-.2.9 2.9 2.5 1.7-1 2.8 1 2.8-2.5 1.7-.9 2.9-3-.2L12 21l-2.4-1.8-3 .2-.9-2.9L3.2 14.8l1-2.8-1-2.8 2.5-1.7.9-2.9 3 .2L12 3z" />
-      <path d="M8.5 12.5l2.3 2.3 4.7-5" />
-    </>
-  ),
   sync: (
     <>
       <path d="M20 12a8 8 0 1 1-2.3-5.6M17.5 3v3.8h-3.8" />

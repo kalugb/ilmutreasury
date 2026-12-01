@@ -200,16 +200,6 @@ export const db = {
 			amount: 640, date: daysAgo(30), proof: null,
 		},
 	],
-	snapshots: [
-		{
-			id: 'snap_1', orgId: 'org_1', name: 'Before competition', savedAt: daysAgo(14),
-			stats: { teams: 3, receipts: 8, reimbursements: 4, totalSpent: 912.8, reimbursed: 816.9, cashIn: 3 },
-		},
-		{
-			id: 'snap_2', orgId: 'org_1', name: 'Semester start', savedAt: daysAgo(60),
-			stats: { teams: 3, receipts: 2, reimbursements: 1, totalSpent: 320, reimbursed: 0, cashIn: 2 },
-		},
-	],
 	aiHistory: [
 		{
 			id: 'ai_1', orgId: 'org_1', kind: 'scan', title: 'poster-print.pdf',

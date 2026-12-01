@@ -6,7 +6,6 @@ import Icon from '../components/Icon.jsx'
 import ZoomableImage from '../components/ZoomableImage.jsx'
 import { useSelectedOrganization } from '../context/OrganizationContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
-import { useSnapshotMode } from '../context/SnapshotModeContext.jsx'
 import * as cashflowApi from '../api/cashflow.js'
 import * as receiptsApi from '../api/receipts.js'
 import * as teamsApi from '../api/teams.js'
@@ -20,7 +19,6 @@ const TABS = [
 
 export default function CashFlow() {
 	const [tab, setTab] = useState('flow')
-	const { isSnapshotMode } = useSnapshotMode()
 
 	return (
 		<>
@@ -44,8 +42,8 @@ export default function CashFlow() {
 				))}
 			</div>
 			{tab === 'flow' && <FlowTab />}
-			{tab === 'in' && <CashInTab readOnly={isSnapshotMode} />}
-			{tab === 'reimbursement' && <ReimbursementTab readOnly={isSnapshotMode} />}
+			{tab === 'in' && <CashInTab />}
+			{tab === 'reimbursement' && <ReimbursementTab />}
 		</>
 	)
 }
@@ -203,7 +201,7 @@ function FilterSegment({ active, children, ...props }) {
 	)
 }
 
-function CashInTab({ readOnly }) {
+function CashInTab() {
 	const { selected } = useSelectedOrganization()
 	const toast = useToast()
 	const [entries, setEntries] = useState(null)
@@ -240,34 +238,32 @@ function CashInTab({ readOnly }) {
 					title="Cash in records"
 					subtitle="Top-ups, sponsorships and dues. Attach a proof image to each."
 					action={
-						!readOnly && (
-							<div className="flex gap-2">
+						<div className="flex gap-2">
+							<button
+								type="button"
+								className={selecting ? button.danger : button.dangerSoft}
+								onClick={() => {
+									setSelecting(!selecting)
+									setSelectedIds(new Set())
+								}}
+							>
+								{selecting ? 'Cancel' : 'Select for deletion'}
+							</button>
+							{selecting && (
 								<button
 									type="button"
-									className={selecting ? button.danger : button.dangerSoft}
-									onClick={() => {
-										setSelecting(!selecting)
-										setSelectedIds(new Set())
-									}}
+									className={button.danger}
+									disabled={selectedIds.size === 0}
+									onClick={() => setConfirmDelete([...selectedIds])}
 								>
-									{selecting ? 'Cancel' : 'Select for deletion'}
+									Delete ({selectedIds.size})
 								</button>
-								{selecting && (
-									<button
-										type="button"
-										className={button.danger}
-										disabled={selectedIds.size === 0}
-										onClick={() => setConfirmDelete([...selectedIds])}
-									>
-										Delete ({selectedIds.size})
-									</button>
-								)}
-								<button type="button" className={button.primary} onClick={() => setEditing({})}>
-									<Icon name="plus" size={15} />
-									Add cash in
-								</button>
-							</div>
-						)
+							)}
+							<button type="button" className={button.primary} onClick={() => setEditing({})}>
+								<Icon name="plus" size={15} />
+								Add cash in
+							</button>
+						</div>
 					}
 				/>
 				<div className="mb-4 flex items-center gap-3">
@@ -296,7 +292,7 @@ function CashInTab({ readOnly }) {
 								<th className={th}>Source</th>
 								<th className={th}>Amount</th>
 								<th className={th}>Proof</th>
-								{!readOnly && <th className={th}><span className="sr-only">Actions</span></th>}
+								<th className={th}><span className="sr-only">Actions</span></th>
 							</tr>
 						</thead>
 						<tbody>
@@ -333,13 +329,11 @@ function CashInTab({ readOnly }) {
 											<span className="text-muted">No proof image</span>
 										)}
 									</td>
-									{!readOnly && (
-										<td className={td}>
-											<button type="button" className={`${rowButton} border-blue-soft bg-blue-soft text-blue`} onClick={() => setEditing(entry)}>
-												Edit
-											</button>
-										</td>
-									)}
+									<td className={td}>
+										<button type="button" className={`${rowButton} border-blue-soft bg-blue-soft text-blue`} onClick={() => setEditing(entry)}>
+											Edit
+										</button>
+									</td>
 								</tr>
 							))}
 							{visible.length === 0 && (
@@ -507,7 +501,7 @@ function CashInModal({ initial, orgId, onClose, onSaved }) {
 	)
 }
 
-function ReimbursementTab({ readOnly }) {
+function ReimbursementTab() {
 	const { selected } = useSelectedOrganization()
 	const toast = useToast()
 	const [records, setRecords] = useState(null)
@@ -576,34 +570,32 @@ function ReimbursementTab({ readOnly }) {
 					title="Reimbursement records"
 					subtitle="Track who is owed what, and which receipts back each claim."
 					action={
-						!readOnly && (
-							<div className="flex gap-2">
+						<div className="flex gap-2">
+							<button
+								type="button"
+								className={selecting ? button.danger : button.dangerSoft}
+								onClick={() => {
+									setSelecting(!selecting)
+									setSelectedIds(new Set())
+								}}
+							>
+								{selecting ? 'Cancel' : 'Select for deletion'}
+							</button>
+							{selecting && (
 								<button
 									type="button"
-									className={selecting ? button.danger : button.dangerSoft}
-									onClick={() => {
-										setSelecting(!selecting)
-										setSelectedIds(new Set())
-									}}
+									className={button.danger}
+									disabled={selectedIds.size === 0}
+									onClick={() => setConfirmDelete([...selectedIds])}
 								>
-									{selecting ? 'Cancel' : 'Select for deletion'}
+									Delete ({selectedIds.size})
 								</button>
-								{selecting && (
-									<button
-										type="button"
-										className={button.danger}
-										disabled={selectedIds.size === 0}
-										onClick={() => setConfirmDelete([...selectedIds])}
-									>
-										Delete ({selectedIds.size})
-									</button>
-								)}
-								<button type="button" className={button.primary} onClick={() => setEditing({})}>
-									<Icon name="plus" size={15} />
-									Add reimbursement
-								</button>
-							</div>
-						)
+							)}
+							<button type="button" className={button.primary} onClick={() => setEditing({})}>
+								<Icon name="plus" size={15} />
+								Add reimbursement
+							</button>
+						</div>
 					}
 				/>
 				<div className="mb-4 inline-flex gap-1 rounded-lg border border-line bg-white p-1">

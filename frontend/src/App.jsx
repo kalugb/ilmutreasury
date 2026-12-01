@@ -1,17 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCurrentUser } from './context/AuthContext.jsx'
 import { useOrganizations } from './context/OrganizationContext.jsx'
-import { useSnapshotMode } from './context/SnapshotModeContext.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import AuthGate from './components/AuthGate.jsx'
-import SnapshotBanner from './components/SnapshotBanner.jsx'
 import EmptyState from './components/OrganizationRequired.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import Organization from './pages/Organization.jsx'
 import TeamManagement from './pages/TeamManagement.jsx'
 import Folders from './pages/Folders.jsx'
 import CashFlow from './pages/CashFlow.jsx'
-import Snapshots from './pages/Snapshots.jsx'
 import Agent from './pages/Agent.jsx'
 import AIHistory from './pages/AIHistory.jsx'
 import Settings from './pages/Settings.jsx'
@@ -23,7 +20,6 @@ const PAGES = {
 	teams: TeamManagement,
 	folders: Folders,
 	reimbursement: CashFlow,
-	snapshots: Snapshots,
 	agent: Agent,
 	'ai-history': AIHistory,
 	settings: Settings,
@@ -35,7 +31,6 @@ const ORG_REQUIRED = new Set([
 	'teams',
 	'folders',
 	'reimbursement',
-	'snapshots',
 	'agent',
 	'ai-history',
 ])
@@ -45,7 +40,6 @@ const PAGE_STORAGE_KEY = 'page'
 export default function App() {
 	const { user, loading } = useCurrentUser()
 	const { selected } = useOrganizations()
-	const { isSnapshotMode } = useSnapshotMode()
 	const [page, setPage] = useState(
 		() => sessionStorage.getItem(PAGE_STORAGE_KEY) ?? 'dashboard',
 	)
@@ -76,7 +70,7 @@ export default function App() {
 	}
 
 	const PageComponent = PAGES[page] ?? NotFound
-	const needsOrg = ORG_REQUIRED.has(page) && !isSnapshotMode
+	const needsOrg = ORG_REQUIRED.has(page)
 
 	return (
 		<div
@@ -91,7 +85,6 @@ export default function App() {
 			<main
 				className="mx-auto min-w-0 max-w-360 flex-1 px-[clamp(24px,5vw,72px)] py-13 max-[820px]:px-5 max-[820px]:py-8 max-[560px]:px-3.5 max-[560px]:py-7"
 			>
-				{isSnapshotMode && <SnapshotBanner />}
 				{needsOrg && !selected ? (
 					<EmptyState />
 				) : (

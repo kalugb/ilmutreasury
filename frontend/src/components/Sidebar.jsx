@@ -25,11 +25,6 @@ const GROUPS = [
 		],
 	},
 	{
-		id: 'snapshots',
-		label: 'Snapshots',
-		items: [{ id: 'snapshots', label: 'Snapshot Management', icon: 'snapshot' }],
-	},
-	{
 		id: 'ai',
 		label: 'AI',
 		items: [
@@ -205,7 +200,7 @@ export default function Sidebar({ page, goTo, onWidthChange }) {
 			>
 				<p className="text-[13px] leading-[1.55] text-muted">
 					You will need to sign in again to access your organizations. Nothing is lost —
-					your receipts, budgets and snapshots stay as they are.
+					your receipts, budgets and cash records stay as they are.
 				</p>
 				<div className="mt-4 flex gap-3">
 					<button type="button" className={button.outline} onClick={signOut} autoFocus>

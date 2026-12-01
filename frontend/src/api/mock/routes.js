@@ -119,7 +119,6 @@ const handlers = {
 		db.receipts = db.receipts.filter((r) => r.orgId !== org.id)
 		db.reimbursements = db.reimbursements.filter((r) => r.orgId !== org.id)
 		db.cashIn = db.cashIn.filter((c) => c.orgId !== org.id)
-		db.snapshots = db.snapshots.filter((s) => s.orgId !== org.id)
 		db.organizations = db.organizations.filter((o) => o.id !== org.id)
 		return { deleted: org.id }
 	},
@@ -314,36 +313,6 @@ const handlers = {
 		return { deleted: params.id }
 	},
 
-	// ---- snapshots ---------------------------------------------------------
-	'GET /organizations/:id/snapshots': ({ params }) => {
-		requireOrg(params.id)
-		return db.snapshots.filter((s) => s.orgId === params.id)
-	},
-	'POST /organizations/:id/snapshots': ({ params, body }) => {
-		const org = requireOrg(params.id)
-		const receipts = db.receipts.filter((r) => r.orgId === org.id)
-		const spent = receipts.reduce((sum, r) => sum + (r.amount ?? 0), 0)
-		const reimbursed = db.reimbursements
-			.filter((r) => r.orgId === org.id && r.status === 'reimbursed')
-			.reduce((sum, r) => sum + r.amount, 0)
-		const snapshot = {
-			id: nextId('snap'), orgId: org.id, name: body.name, savedAt: today(),
-			stats: {
-				teams: db.teams.filter((t) => t.orgId === org.id).length,
-				receipts: receipts.length,
-				reimbursements: db.reimbursements.filter((r) => r.orgId === org.id).length,
-				totalSpent: spent, reimbursed,
-				cashIn: db.cashIn.filter((c) => c.orgId === org.id).length,
-			},
-		}
-		db.snapshots.push(snapshot)
-		return snapshot
-	},
-	'DELETE /snapshots/:id': ({ params }) => {
-		db.snapshots = db.snapshots.filter((s) => s.id !== params.id)
-		return { deleted: params.id }
-	},
-
 	// ---- AI -----------------------------------------------------------------
 	'GET /organizations/:id/ai/history': ({ params }) => {
 		requireOrg(params.id)
@@ -401,9 +370,6 @@ const paramHandlers = [
 	[/^POST \/organizations\/([^/]+)\/reimbursements$/, handlers['POST /organizations/:id/reimbursements']],
 	[/^PATCH \/reimbursements\/([^/]+)$/, handlers['PATCH /reimbursements/:id']],
 	[/^DELETE \/reimbursements\/([^/]+)$/, handlers['DELETE /reimbursements/:id']],
-	[/^GET \/organizations\/([^/]+)\/snapshots$/, handlers['GET /organizations/:id/snapshots']],
-	[/^POST \/organizations\/([^/]+)\/snapshots$/, handlers['POST /organizations/:id/snapshots']],
-	[/^DELETE \/snapshots\/([^/]+)$/, handlers['DELETE /snapshots/:id']],
 	[/^GET \/organizations\/([^/]+)\/ai\/history$/, handlers['GET /organizations/:id/ai/history']],
 	[/^GET \/conversations\/([^/]+)$/, handlers['GET /conversations/:id']],
 	[/^DELETE \/conversations\/([^/]+)$/, handlers['DELETE /conversations/:id']],

@@ -5,16 +5,13 @@ import App from './App.jsx'
 import { AuthProvider } from './context/AuthContext.jsx'
 import { ToastProvider } from './context/ToastContext.jsx'
 import { OrganizationProvider } from './context/OrganizationContext.jsx'
-import { SnapshotModeProvider } from './context/SnapshotModeContext.jsx'
 
 createRoot(document.getElementById('root')).render(
 	<StrictMode>
 		<AuthProvider>
 			<ToastProvider>
 			<OrganizationProvider>
-				<SnapshotModeProvider>
-					<App />
-				</SnapshotModeProvider>
+				<App />
 			</OrganizationProvider>
 			</ToastProvider>
 		</AuthProvider>

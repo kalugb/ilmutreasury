@@ -5,13 +5,11 @@ import Modal, { ConfirmModal } from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
 import { useOrganizations } from '../context/OrganizationContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
-import { useSnapshotMode } from '../context/SnapshotModeContext.jsx'
 import * as orgApi from '../api/organizations.js'
 import { formatMoney } from '../utils/format.js'
 
 export default function Organization() {
 	const { organizations, selectedId, select, setOrganizations } = useOrganizations()
-	const { isSnapshotMode } = useSnapshotMode()
 	const toast = useToast()
 	const [editing, setEditing] = useState(null)
 	const [confirmDelete, setConfirmDelete] = useState(null)
@@ -31,12 +29,10 @@ export default function Organization() {
 				title="Organizations"
 				subtitle="Each organization keeps its own teams, receipts and cash records. You can switch between them any time."
 				action={
-					!isSnapshotMode && (
-						<button type="button" className={button.primary} onClick={() => setEditing({ name: '' })}>
-							<Icon name="plus" size={15} />
-							Add organization
-						</button>
-					)
+					<button type="button" className={button.primary} onClick={() => setEditing({ name: '' })}>
+						<Icon name="plus" size={15} />
+						Add organization
+					</button>
 				}
 			/>
 
@@ -70,16 +66,12 @@ export default function Organization() {
 											Select
 										</button>
 									)}
-									{!isSnapshotMode && (
-										<>
-											<button type="button" className={`${rowButton} border-blue-soft bg-blue-soft text-blue`} onClick={() => setEditing(org)}>
-												Edit
-											</button>
-											<button type="button" className={`${rowButton} border-brown-soft bg-brown-soft text-brown`} onClick={() => setConfirmDelete(org)}>
-												Remove
-											</button>
-										</>
-									)}
+									<button type="button" className={`${rowButton} border-blue-soft bg-blue-soft text-blue`} onClick={() => setEditing(org)}>
+										Edit
+									</button>
+									<button type="button" className={`${rowButton} border-brown-soft bg-brown-soft text-brown`} onClick={() => setConfirmDelete(org)}>
+										Remove
+									</button>
 								</div>
 							</div>
 						))}
@@ -212,7 +204,6 @@ function DeleteOrgModal({ org, onClose, onDeleted }) {
 								{impact.reimbursements} reimbursement records ({formatMoney(impact.reimbursedTotal)} reimbursed)
 							</li>
 							<li>{impact.cashIn} cash in records with proof images</li>
-							<li>saved snapshots</li>
 						</ul>
 					)}
 					{impactError && (

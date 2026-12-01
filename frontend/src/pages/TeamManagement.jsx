@@ -5,13 +5,11 @@ import Modal from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
 import { useSelectedOrganization } from '../context/OrganizationContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
-import { useSnapshotMode } from '../context/SnapshotModeContext.jsx'
 import * as teamsApi from '../api/teams.js'
 import { formatMoney } from '../utils/format.js'
 
 export default function TeamManagement() {
 	const { selected } = useSelectedOrganization()
-	const { isSnapshotMode } = useSnapshotMode()
 	const toast = useToast()
 	const [teams, setTeams] = useState(null)
 	const [search, setSearch] = useState('')
@@ -54,12 +52,10 @@ export default function TeamManagement() {
 				title="Team Management"
 				subtitle="Budgets and Drive folders per team. Members can be picked from people in this workspace."
 				action={
-					!isSnapshotMode && (
-						<button type="button" className={button.primary} onClick={() => setEditing({ members: [] })}>
-							<Icon name="plus" size={15} />
-							Add team
-						</button>
-					)
+					<button type="button" className={button.primary} onClick={() => setEditing({ members: [] })}>
+						<Icon name="plus" size={15} />
+						Add team
+					</button>
 				}
 			/>
 
@@ -103,12 +99,10 @@ export default function TeamManagement() {
 											{team.members.length} member{team.members.length === 1 ? '' : 's'} · {selected.name}
 										</p>
 									</div>
-									{!isSnapshotMode && (
-										<div className="flex gap-2">
-											<button type="button" className={button.secondary} onClick={() => setEditing(team)}>Edit</button>
-											<button type="button" className={button.dangerSoft} onClick={() => setConfirmDelete(team)}>Delete</button>
-										</div>
-									)}
+									<div className="flex gap-2">
+										<button type="button" className={button.secondary} onClick={() => setEditing(team)}>Edit</button>
+										<button type="button" className={button.dangerSoft} onClick={() => setConfirmDelete(team)}>Delete</button>
+									</div>
 								</div>
 								<div className="mt-5 grid grid-cols-2 gap-5 border-t border-line pt-5 max-[700px]:grid-cols-1">
 									<div>
