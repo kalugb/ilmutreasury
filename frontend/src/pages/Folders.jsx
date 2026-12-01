@@ -54,7 +54,7 @@ export default function Folders() {
 		try {
 			const [receiptList, teamList] = await Promise.all([
 				receiptsApi.listReceipts(selected.id).catch(() => []),
-				teamsApi.listTeams(selected.id).catch(() => []),
+				teamsApi.getTeams(selected.id).catch(() => []),
 			])
 			setReceipts(receiptList)
 			setTeams(teamList)

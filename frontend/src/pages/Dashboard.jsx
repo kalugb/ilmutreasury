@@ -23,7 +23,7 @@ export default function Dashboard({ goTo }) {
 		const load = async () => {
 			try {
 			const [teams, receipts, cashIn, reimbursements] = await Promise.all([
-				teamsApi.listTeams(selected.id).catch(() => []),
+				teamsApi.getTeams(selected.id).catch(() => []),
 				receiptsApi.listReceipts(selected.id).catch(() => []),
 				cashflowApi.listCashIn(selected.id).catch(() => []),
 				cashflowApi.listReimbursements(selected.id).catch(() => []),

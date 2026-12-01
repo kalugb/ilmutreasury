@@ -1,30 +1,56 @@
-import { useEffect, useState } from 'react'
-import { PageHeader, Panel, PanelHead, EmptyState, IconTile, input, toolbarControl } from '../components/ui.jsx'
+import { useCallback, useEffect, useState } from 'react'
+import { PageHeader, Panel, EmptyState, IconTile, input, toolbarControl } from '../components/ui.jsx'
 import { button, rowButton } from '../components/button.js'
 import Modal from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
 import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import { useToast } from '../context/ToastContext.jsx'
 import * as teamsApi from '../api/teams.js'
+import { listReceipts } from '../api/receipts.js'
 import { formatMoney } from '../utils/format.js'
 
 export default function TeamManagement() {
 	const selected = useSelectedOrganization()
 	const toast = useToast()
 	const [teams, setTeams] = useState(null)
+	const [usedByTeam, setUsedByTeam] = useState({})
 	const [search, setSearch] = useState('')
 	const [sortOrder, setSortOrder] = useState('newest')
 	const [editing, setEditing] = useState(null)
 	const [confirmDelete, setConfirmDelete] = useState(null)
 
+	const load = (orgId) => teamsApi.getTeams(orgId)
+
 	useEffect(() => {
 		if (!selected) return
 		let cancelled = false
-		teamsApi.listTeams(selected.id).then((list) => {
-			if (!cancelled) setTeams(list)
-		}).catch(() => {
-			// Endpoint not implemented yet: empty state, not an error.
-			if (!cancelled) setTeams([])
+		load(selected.id).then((list) => {
+			if (cancelled) return
+			setTeams(list)
+			// Used spend is derived from receipts; a team without a
+			// receipts backend yet counts 0.
+			list.forEach((team) => {
+				listReceipts(selected.id).then((receipts) => {
+					if (cancelled) return
+					const used = receipts
+						.filter((receipt) => receipt.departmentID === team.id && !receipt.duplicate?.excluded)
+						.reduce((sum, receipt) => sum + (Number(receipt.receiptAmount) || 0), 0)
+					setUsedByTeam((prev) => ({ ...prev, [team.id]: used }))
+				}).catch(() => {
+					if (!cancelled) setUsedByTeam((prev) => ({ ...prev, [team.id]: 0 }))
+				})
+			})
+			const autoEditId = sessionStorage.getItem('autoEditTeamId')
+			if (autoEditId) {
+				sessionStorage.removeItem('autoEditTeamId')
+				const target = list.find((team) => team.id === autoEditId)
+				if (target) setEditing(target)
+			}
+		}).catch((err) => {
+			if (cancelled) return
+			if (err.response?.status === 403) toast.showError('Not authorized for this organization.')
+			// 404 and not-yet-implemented endpoints: empty state, no toast.
+			setTeams([])
 		})
 		return () => {
 			cancelled = true
@@ -34,25 +60,30 @@ export default function TeamManagement() {
 
 	if (!selected) return null
 
-	const refresh = () => teamsApi.listTeams(selected.id).then(setTeams)
-		.catch(() => toast.showError('Could not refresh teams.'))
+	const refresh = () => {
+		load(selected.id).then(setTeams).catch(() => toast.showError('Could not refresh teams.'))
+	}
 
 	const visible = (teams ?? [])
 		.filter((team) => team.name.toLowerCase().includes(search.toLowerCase()))
 		.slice()
-		.sort((a, b) => (sortOrder === 'newest' ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id)))
+		.sort((a, b) => {
+			const at = a.createdAt ? new Date(a.createdAt).getTime() : 0
+			const bt = b.createdAt ? new Date(b.createdAt).getTime() : 0
+			return sortOrder === 'newest' ? bt - at : at - bt
+		})
 
-	const handleSaved = () => {
+	const handleSaved = (team, created) => {
 		setEditing(null)
 		refresh()
-		toast.show('Team saved.')
+		toast.show(`Team "${team.name}" ${created ? 'created' : 'updated'} successfully`)
 	}
 
 	return (
 		<>
 			<PageHeader
-				eyebrow="Finance / Team management"
-				title="Team Management"
+				eyebrow={`Finance / Team management - ${selected.orgName}`}
+				title="Team management"
 				subtitle="Budgets and Drive folders per team. Members can be picked from people in this workspace."
 				action={
 					<button type="button" className={button.primary} onClick={() => setEditing({ members: [] })}>
@@ -67,7 +98,7 @@ export default function TeamManagement() {
 					type="search"
 					value={search}
 					onChange={(event) => setSearch(event.target.value)}
-					placeholder="Search teams…"
+					placeholder="Search…"
 					aria-label="Search teams"
 					className={`${toolbarControl} w-56`}
 				/>
@@ -82,16 +113,16 @@ export default function TeamManagement() {
 			) : visible.length === 0 ? (
 				<EmptyState
 					icon="users"
-					title={search ? 'No matching teams' : 'No teams yet'}
+					title={search ? 'No teams match your search.' : 'No teams yet'}
 					hint={search ? 'Try a different search.' : 'Add a team to start budgeting and grouping receipts.'}
 					className="rounded-[14px] border border-dashed border-line"
 				/>
 			) : (
 				<div className="grid gap-3.5">
 					{visible.map((team) => {
-						const used = team.spent
-						const over = used > team.budget
-						const percent = team.budget > 0 ? Math.min((used / team.budget) * 100, 100) : 0
+						const used = usedByTeam[team.id] ?? 0
+						const over = team.budget > 0 && used > team.budget
+						const percent = team.budget > 0 ? Math.min(Math.round((used / team.budget) * 100), 100) : 0
 						return (
 							<Panel key={team.id}>
 								<div className="flex items-center gap-4 max-[560px]:flex-col max-[560px]:items-start">
@@ -114,7 +145,7 @@ export default function TeamManagement() {
 											{formatMoney(used)} <span className="text-muted">/ {formatMoney(team.budget)}</span>
 										</p>
 										<p className={`mt-1 text-xs font-bold ${percent >= 90 ? 'text-red-600' : 'text-blue'}`}>
-											{over ? `Over by ${formatMoney(used - team.budget)}` : `${Math.round(percent)}% used`}
+											{over ? `Over by ${formatMoney(used - team.budget)}` : `${percent}% used`}
 										</p>
 										<div className="mt-2 h-2 rounded-full bg-paper">
 											<div
@@ -126,12 +157,12 @@ export default function TeamManagement() {
 									<div>
 										<p className="text-[10px] font-bold tracking-[0.06em] uppercase text-muted">Team members</p>
 										{team.members.length === 0 ? (
-											<p className="mt-2 text-xs text-muted">No members yet.</p>
+											<p className="mt-2 text-xs text-muted">No members yet - edit to add.</p>
 										) : (
 											<div className="mt-2 flex flex-wrap gap-1.5">
-												{team.members.map((member) => (
-													<span key={member.userId} className="inline-flex rounded-full bg-paper px-2.5 py-1 text-[11px] font-bold text-ink">
-														{member.name ?? member.userId} · {member.role}
+												{team.members.map((member, index) => (
+													<span key={index} className="inline-flex rounded-full bg-paper px-2.5 py-1 text-[11px] font-bold text-ink">
+														{member.name} · {member.role}
 													</span>
 												))}
 											</div>
@@ -149,6 +180,7 @@ export default function TeamManagement() {
 					key={editing.id ?? 'new'}
 					initial={editing}
 					orgId={selected.id}
+					teams={teams ?? []}
 					onClose={() => setEditing(null)}
 					onSaved={handleSaved}
 				/>
@@ -163,7 +195,7 @@ export default function TeamManagement() {
 					onDeleted={() => {
 						setConfirmDelete(null)
 						refresh()
-						toast.show('Team deleted.')
+						toast.show(`Team "${confirmDelete.name}" deleted`)
 					}}
 				/>
 			)}
@@ -171,18 +203,20 @@ export default function TeamManagement() {
 	)
 }
 
-function TeamModal({ initial, orgId, onClose, onSaved }) {
+function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 	const [form, setForm] = useState({
 		name: initial?.name ?? '',
 		budget: initial?.budget ? String(initial.budget) : '',
-		folderId: initial?.folderId ?? '',
-		members: initial?.members ?? [],
+		folderId: initial?.googleDriveFolderId ?? '',
+		members: (initial?.members ?? []).map((member) => ({ ...member })),
 	})
 	const [users, setUsers] = useState([])
+	const [serverError, setServerError] = useState('')
 	const [error, setError] = useState('')
 	const [busy, setBusy] = useState(false)
 	const [folderWarning, setFolderWarning] = useState(false)
 	const [confirmAnyway, setConfirmAnyway] = useState(false)
+	const created = !initial?.id
 
 	useEffect(() => {
 		teamsApi.listUsers().then(setUsers).catch(() => setUsers([]))
@@ -199,45 +233,79 @@ function TeamModal({ initial, orgId, onClose, onSaved }) {
 	const removeMember = (index) =>
 		setForm((prev) => ({ ...prev, members: prev.members.filter((_, i) => i !== index) }))
 
+	const resetFolderWarning = () => {
+		setFolderWarning(false)
+		setConfirmAnyway(false)
+	}
+
 	const submit = async (event) => {
 		event.preventDefault()
-		if (!form.name.trim()) {
-			setError('Give the team a name.')
+		setError('')
+		const name = form.name.trim()
+		if (!name) {
+			setError('Team name is required.')
 			return
 		}
-		const folderChanged = initial?.folderId && form.folderId !== initial.folderId
-		if (folderChanged && !confirmAnyway) {
-			setFolderWarning(true)
+		const nameTaken = teams.some(
+			(team) => team.id !== initial?.id && team.name.toLowerCase() === name.toLowerCase()
+		)
+		if (nameTaken) {
+			setError('A team with this name already exists.')
 			return
+		}
+		const budget = form.budget === '' ? 0 : Number(form.budget)
+		if (Number.isNaN(budget) || budget < 0) {
+			setError('Enter a budget of zero or more.')
+			return
+		}
+		const members = form.members.filter((member) => member.userId)
+		if (members.some((member) => !member.role?.trim())) {
+			setError('Choose a user and role for every member.')
+			return
+		}
+		if (!created && initial?.googleDriveFolderId && form.folderId.trim() && form.folderId.trim() !== initial.googleDriveFolderId) {
+			if (!confirmAnyway) {
+				const count = await driveReceiptCount(initial.id)
+				if (count === null || count > 0) {
+					setFolderWarning(true)
+					return
+				}
+			}
 		}
 		setBusy(true)
 		try {
 			const payload = {
-				name: form.name.trim(),
-				budget: form.budget ? Number(form.budget) : 0,
-				folderId: form.folderId.trim() || null,
-				members: form.members.filter((member) => member.userId),
+				name,
+				budget,
+				googleDriveFolderId: form.folderId.trim(),
+				members: members.map((member) => {
+					const user = users.find((entry) => String(entry.id) === String(member.userId))
+					return { name: user?.displayName ?? member.name ?? String(member.userId), role: member.role.trim() }
+				}),
 			}
-			if (initial?.id) await teamsApi.updateTeam(initial.id, payload)
-			else await teamsApi.createTeam(orgId, payload)
-			onSaved()
+			const saved = created
+				? await teamsApi.createTeam({ ...payload, orgId })
+				: await teamsApi.updateTeam(initial.id, payload, orgId)
+			onSaved(saved, created)
 		} catch (err) {
-			setError(err.response?.data?.detail ?? 'Could not save the team.')
+			const detail = err.response?.data?.detail
+			if (err.response?.status === 409) setServerError(detail)
+			else setError(detail ?? 'Failed to save team.')
 		} finally {
 			setBusy(false)
 		}
 	}
 
 	return (
-		<Modal open onClose={onClose} title={initial?.id ? 'Edit team' : 'Add team'} size="md" busy={busy}>
+		<Modal open onClose={onClose} title={created ? 'Add team' : 'Edit team'} size="md" busy={busy}>
 			<form onSubmit={submit} noValidate className="grid gap-5">
 				<div className="grid grid-cols-[1.2fr_1fr] gap-4 max-[560px]:grid-cols-1">
 					<label className="grid gap-1.75 text-xs font-bold text-ink">
 						Team name
-						<input value={form.name} onChange={set('name')} className={input} placeholder="e.g. Logistics" autoFocus />
+						<input value={form.name} onChange={(event) => { set('name')(event); setServerError('') }} className={input} placeholder="e.g. Logistics" autoFocus />
 					</label>
 					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Budget
+						Team budget
 						<div className="relative">
 							<span className="absolute top-1/2 left-3 -translate-y-1/2 text-[13px] font-bold text-muted">RM</span>
 							<input type="number" min="0" step="0.01" value={form.budget} onChange={set('budget')} className={`${input} pl-9`} placeholder="0.00" />
@@ -248,12 +316,12 @@ function TeamModal({ initial, orgId, onClose, onSaved }) {
 				<label className="grid gap-1.75 text-xs font-bold text-ink">
 					Google Drive folder ID
 					<span className="text-[11px] font-normal text-muted">
-						Receipts synced from this folder are assigned to the team. Find it in the folder URL.
+						Receipts synced from this folder are assigned to the team. Find the id in the folder URL, e.g. https://drive.google.com/drive/folders/&lt;id&gt;.
 					</span>
 					<div className="flex gap-2">
-						<input value={form.folderId} onChange={set('folderId')} className={input} placeholder="1AbC…xyz" />
+						<input value={form.folderId} onChange={(event) => { set('folderId')(event); resetFolderWarning() }} className={input} placeholder="1AbC…xyz" />
 						{form.folderId && (
-							<button type="button" className={`${rowButton} h-auto border-red-200 bg-red-50 text-red-700`} onClick={() => setForm((prev) => ({ ...prev, folderId: '' }))}>
+							<button type="button" className={`${rowButton} h-auto border-red-200 bg-red-50 text-red-700`} onClick={() => { setForm((prev) => ({ ...prev, folderId: '' })); resetFolderWarning() }}>
 								Remove
 							</button>
 						)}
@@ -271,7 +339,7 @@ function TeamModal({ initial, orgId, onClose, onSaved }) {
 					{form.members.map((member, index) => (
 						<div key={index} className="flex items-center gap-2 rounded-lg border border-line bg-paper p-2.5">
 							<select
-								value={member.userId}
+								value={member.userId ?? ''}
 								onChange={(event) => setMember(index, { userId: event.target.value })}
 								aria-label="Pick member"
 								className={`${toolbarControl} min-w-0 flex-1`}
@@ -282,20 +350,21 @@ function TeamModal({ initial, orgId, onClose, onSaved }) {
 								))}
 							</select>
 							<select
-								value={['Lead', 'Member', 'Custom'].includes(member.role) ? member.role : 'Custom'}
-								onChange={(event) => setMember(index, { role: event.target.value })}
+								value={['Lead', 'Co-Lead', 'Member'].includes(member.role) ? member.role : 'Custom'}
+								onChange={(event) => setMember(index, { role: event.target.value === 'Custom' ? '' : event.target.value })}
 								aria-label="Pick role"
 								className={`${toolbarControl} w-32`}
 							>
 								<option>Lead</option>
+								<option>Co-Lead</option>
 								<option>Member</option>
-								<option value="Custom">Custom role…</option>
+								<option value="Custom">Custom role</option>
 							</select>
-							{!['Lead', 'Member'].includes(member.role) && (
+							{!['Lead', 'Co-Lead', 'Member'].includes(member.role) && (
 								<input
-									value={member.role}
+									value={member.role ?? ''}
 									onChange={(event) => setMember(index, { role: event.target.value })}
-									placeholder="Role"
+									placeholder="Custom role"
 									aria-label="Custom role"
 									className={`${toolbarControl} w-28`}
 								/>
@@ -310,14 +379,15 @@ function TeamModal({ initial, orgId, onClose, onSaved }) {
 
 				{folderWarning && (
 					<div className="rounded-lg border border-red-200 bg-red-50 p-4">
-						<p className="text-[13px] font-bold text-red-900">Changing the Drive folder re-routes future syncs.</p>
+						<p className="text-[13px] font-bold text-red-900">This changes the Google Drive folder for the team.</p>
 						<p className="mt-1 text-xs text-red-900">
-							Receipts already assigned to this team stay where they are. Press “Save anyway” twice to confirm.
+							Receipts synced from the old folder will be deleted on the next sync, with their amounts, labels, notes and groups. This can&apos;t be undone. Receipts uploaded by hand stay. Press the button again to save anyway.
 						</p>
 					</div>
 				)}
 
-				{error && <p role="alert" className="text-xs font-bold text-red-600">{error}</p>}
+				{serverError && <p role="alert" className="text-xs font-bold text-red-600">{serverError}</p>}
+				{error && !serverError && <p role="alert" className="text-xs font-bold text-red-600">{error}</p>}
 
 				<div className="flex justify-end gap-3">
 					<button type="button" className={button.outline} onClick={onClose} disabled={busy}>Cancel</button>
@@ -328,7 +398,7 @@ function TeamModal({ initial, orgId, onClose, onSaved }) {
 							disabled={busy}
 							onClick={() => (confirmAnyway ? submit({ preventDefault() {} }) : setConfirmAnyway(true))}
 						>
-							{confirmAnyway ? 'Save anyway (confirm)' : 'Save anyway'}
+							Save anyway
 						</button>
 					) : (
 						<button type="submit" className={button.primary} disabled={busy}>
@@ -342,15 +412,41 @@ function TeamModal({ initial, orgId, onClose, onSaved }) {
 	)
 }
 
-function ConfirmDeleteTeam({ team, orgName, onClose, onDeleted }) {
+async function driveReceiptCount(teamId) {
+	try {
+		const receipts = await listReceipts(teamId)
+		return receipts.filter(
+			(receipt) => receipt.departmentID === teamId && receipt.source !== 'local_upload'
+		).length
+	} catch {
+		return null
+	}
+}
+
+function ConfirmDeleteTeam({ team, onClose, onDeleted }) {
+	const [impact, setImpact] = useState(null)
+	const [impactError, setImpactError] = useState(false)
 	const [typed, setTyped] = useState('')
 	const [busy, setBusy] = useState(false)
+	const toast = useToast()
+
+	const loadImpact = useCallback(() => {
+		setImpactError(false)
+		teamsApi.deleteImpact(team.id, team.orgId).then(setImpact).catch(() => setImpactError(true))
+	}, [team.id, team.orgId])
+
+	useEffect(() => {
+		const timer = setTimeout(loadImpact, 0)
+		return () => clearTimeout(timer)
+	}, [loadImpact])
 
 	const remove = async () => {
 		setBusy(true)
 		try {
-			await teamsApi.deleteTeam(team.id)
+			await teamsApi.deleteTeam(team.id, team.orgId, (impact?.records ?? 0) > 0)
 			onDeleted()
+		} catch (err) {
+			toast.showError(err.response?.data?.detail ?? 'Failed to delete team.')
 		} finally {
 			setBusy(false)
 		}
@@ -359,13 +455,29 @@ function ConfirmDeleteTeam({ team, orgName, onClose, onDeleted }) {
 	return (
 		<Modal open onClose={onClose} title={`Delete "${team.name}"`} busy={busy}>
 			<div className="grid gap-4">
-				<div className="rounded-lg border border-red-200 bg-red-50 p-4">
-					<p className="text-[13px] font-bold text-red-900">This cannot be undone.</p>
-					<ul className="mt-2 grid gap-1 text-xs text-red-900">
-						<li>The team is removed from {orgName}.</li>
-						<li>Its {team.spent > 0 ? formatMoney(team.spent) : 'receipts are deleted too, together with their history'}.</li>
-					</ul>
-				</div>
+				{impactError ? (
+					<div className="rounded-lg border border-red-200 bg-red-50 p-4">
+						<p className="text-xs font-bold text-red-900">Couldn&apos;t check what deleting this team would remove.</p>
+						<button type="button" className={`${button.secondary} mt-2`} onClick={loadImpact}>Retry</button>
+					</div>
+				) : impact === null ? (
+					<p className="py-4 text-center text-xs text-muted"><Icon name="spinner" size={16} className="animate-spin" /> Checking impact…</p>
+				) : (
+					<div className="rounded-lg border border-red-200 bg-red-50 p-4">
+						<p className="text-[13px] font-bold text-red-900">This cannot be undone.</p>
+						<ul className="mt-2 grid gap-1 text-xs text-red-900">
+							<li>
+								{impact.receipts} receipt{impact.receipts === 1 ? '' : 's'} will be deleted, including uploaded files.
+							</li>
+							<li>
+								{impact.records} reimbursement record{impact.records === 1 ? '' : 's'} will be deleted
+								{impact.reimbursedRecords > 0
+									? ` (${impact.reimbursedRecords} already reimbursed, totalling ${formatMoney(impact.reimbursedAmount)})`
+									: ''}.
+							</li>
+						</ul>
+					</div>
+				)}
 				<label className="grid gap-1.75 text-xs font-bold text-ink">
 					Type the team name to confirm
 					<input
@@ -374,14 +486,19 @@ function ConfirmDeleteTeam({ team, orgName, onClose, onDeleted }) {
 						className={input}
 						placeholder={team.name}
 						autoComplete="off"
-						aria-invalid={typed.length > 0 && typed.trim() !== team.name}
+						aria-invalid={typed.length > 0 && typed !== team.name}
 					/>
 				</label>
 				<div className="flex justify-end gap-3">
 					<button type="button" className={button.outline} onClick={onClose} disabled={busy}>Cancel</button>
-					<button type="button" className={button.danger} disabled={typed.trim() !== team.name || busy} onClick={remove}>
+					<button
+						type="button"
+						className={button.danger}
+						disabled={typed !== team.name || impact === null || impactError || busy}
+						onClick={remove}
+					>
 						{busy && <Icon name="spinner" size={16} className="animate-spin" />}
-						{busy ? 'Deleting…' : 'Delete permanently'}
+						{busy ? 'Deleting…' : 'Delete team'}
 					</button>
 				</div>
 			</div>

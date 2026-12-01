@@ -519,7 +519,7 @@ function ReimbursementTab() {
 		Promise.all([
 			cashflowApi.listReimbursements(selected.id),
 			receiptsApi.listReceipts(selected.id),
-			teamsApi.listTeams(selected.id),
+			teamsApi.getTeams(selected.id),
 		])
 			.then(([rbList, receiptList, teamList]) => {
 				setRecords(rbList)

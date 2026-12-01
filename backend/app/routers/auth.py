@@ -152,6 +152,27 @@ async def auth_not_available():
     )
 
 
+@router.get("/users")
+async def list_users(request: Request):
+    # Dev-only roster backing the team member picker; the stored team
+    # members are still free-form {name, role} entries.
+    user = await get_current_user(request.cookies.get(SESSION_COOKIE))
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Not signed in"
+        )
+    mongo = _mongo(request)
+    docs = await mongo.read_many(USERS_COLLECTION, {})
+    return [
+        {
+            "id": doc.get("userKey"),
+            "username": doc.get("username"),
+            "displayName": doc.get("displayName") or doc.get("username"),
+        }
+        for doc in docs
+    ]
+
+
 @router.get("/me")
 async def get_profile(request: Request):
     user = await get_current_user(request.cookies.get(SESSION_COOKIE))
