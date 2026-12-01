@@ -1,0 +1,8 @@
+{
+  "name": "ilmu-hackathon",
+  "private": true,
+  "scripts": {
+    "frontend": "npm --prefix frontend run dev",
+    "backend": "uv --directory backend run uvicorn app.main:app --reload"
+  }
+}
