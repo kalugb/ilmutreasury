@@ -25,6 +25,13 @@ export async function postUserMessage(conversationId, { text }) {
 	return data
 }
 
+// AI scan history is its own backend feature; until that router lands
+// this 404s and the page renders its empty state.
+export async function listAiHistory(orgId) {
+	const { data } = await client.get('/ai-history', { params: { orgId } })
+	return data
+}
+
 // Sends the user message and streams the assistant reply from the
 // backend's SSE endpoint (token events, then a final done/error event).
 // The backend persists both messages. Returns an abort function for the
