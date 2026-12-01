@@ -3,7 +3,7 @@ import { PageHeader, Panel, PanelHead, Pill, IconTile, EmptyState } from '../com
 import { button } from '../components/button.js'
 import Modal from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
-import { useSelectedOrganization } from '../context/OrganizationContext.jsx'
+import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import { useToast } from '../context/ToastContext.jsx'
 import * as agentApi from '../api/agent.js'
 
@@ -24,7 +24,7 @@ const FILTERS = [
 ]
 
 export default function AIHistory() {
-	const { selected } = useSelectedOrganization()
+	const selected = useSelectedOrganization()
 	const toast = useToast()
 	const [entries, setEntries] = useState(null)
 	const [filter, setFilter] = useState('all')

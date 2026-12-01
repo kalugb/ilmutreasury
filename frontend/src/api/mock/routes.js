@@ -1,7 +1,7 @@
 // Mock route table: the contract the FastAPI backend will implement.
 // Everything is in-memory, so a reload resets the data.
 
-import { db, session, nextId, findTeamSpent } from './db.js'
+import { db, session, nextId, findTeamSpent, setSession, clearSession } from './db.js'
 
 const fail = (status, detail) => Object.assign(new Error(detail), { _mock: true, status, data: { detail } })
 const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.displayName, email: u.email })
@@ -26,7 +26,7 @@ const handlers = {
 		if (body.code != null && String(body.code) !== '123456') {
 			throw fail(400, 'That code is not valid. Check your email and try again.')
 		}
-		session.token = found.id
+		setSession(found.id, Boolean(body.remember))
 		return { user: publicUser(found), organizations: db.organizations.map(briefOrg) }
 	},
 	'POST /auth/signup': ({ body }) => {
@@ -48,11 +48,11 @@ const handlers = {
 		}
 		const found = db.users.find((u) => u.email === body.email)
 		if (!found) throw fail(400, 'No sign-up found for that email.')
-		session.token = found.id
+		setSession(found.id, Boolean(body.remember))
 		return { user: publicUser(found), organizations: [] }
 	},
 	'POST /auth/signout': () => {
-		session.token = null
+		clearSession()
 		return { ok: true }
 	},
 	'POST /auth/refresh': () => {
@@ -62,6 +62,10 @@ const handlers = {
 	'POST /auth/forgot': ({ body }) => ({ sentTo: body.email }),
 	'POST /auth/reset': () => ({ ok: true }),
 	'GET /auth/session': () => {
+		// Dev auto-login: no stored token and no explicit sign-out means
+		// the default user (first seeded user) is signed straight in, so
+		// the app never blocks on the login screen.
+		if (session.token === null && !session.signedOut) setSession(db.users[0].id, false)
 		if (session.token === null) throw fail(401, 'Not signed in')
 		return { user: publicUser(user()), organizations: db.organizations.map(briefOrg) }
 	},
@@ -86,31 +90,42 @@ const handlers = {
 	},
 
 	// ---- organizations ---------------------------------------------------
-	'GET /organizations': () => db.organizations.map(briefOrg),
+	'GET /organizations': () => {
+		if (db.organizations.length === 0) throw fail(404, 'Organization not found')
+		return db.organizations.map(briefOrg)
+	},
 	'POST /organizations': ({ body }) => {
-		if (db.organizations.some((o) => o.name === body.name)) {
-			throw fail(400, 'An organization with that name already exists.')
+		const name = (body.orgName ?? '').trim()
+		if (!name) throw fail(400, 'Organization name cannot be empty')
+		if (db.organizations.some((o) => o.name === name)) {
+			throw fail(409, 'Organization name already exists')
 		}
-		const org = { id: nextId('org'), name: body.name, createdAt: today(), syncedAt: today() }
+		const org = { id: nextId('org'), name, createdAt: today() }
 		db.organizations.push(org)
 		return briefOrg(org)
 	},
-	'PATCH /organizations/:id': ({ params }) => {
+	'PUT /organizations/:id': ({ params, body }) => {
 		const org = requireOrg(params.id)
-		org.name = params.body?.name ?? org.name
+		const name = (body.orgName ?? '').trim()
+		if (!name) throw fail(400, 'Organization name cannot be empty')
+		if (db.organizations.some((o) => o.name === name && o.id !== org.id)) {
+			throw fail(409, 'Organization name already exists')
+		}
+		org.name = name
 		return briefOrg(org)
 	},
 	'GET /organizations/:id/impact': ({ params }) => {
 		const org = requireOrg(params.id)
-		const spent = db.reimbursements
-			.filter((r) => r.orgId === org.id && r.status === 'reimbursed')
-			.reduce((sum, r) => sum + r.amount, 0)
+		const reimbursements = db.reimbursements.filter((r) => r.orgId === org.id)
+		const reimbursed = reimbursements.filter((r) => r.status === 'reimbursed')
 		return {
 			teams: db.teams.filter((t) => t.orgId === org.id).length,
 			receipts: db.receipts.filter((r) => r.orgId === org.id).length,
-			reimbursements: db.reimbursements.filter((r) => r.orgId === org.id).length,
-			reimbursedTotal: spent,
-			cashIn: db.cashIn.filter((c) => c.orgId === org.id).length,
+			records: reimbursements.length,
+			reimbursedRecords: reimbursed.length,
+			reimbursedAmount: reimbursed.reduce((sum, r) => sum + r.amount, 0),
+			cashIns: db.cashIn.filter((c) => c.orgId === org.id).length,
+			snapshots: db.snapshots.filter((s) => s.orgId === org.id).length,
 		}
 	},
 	'DELETE /organizations/:id': ({ params }) => {
@@ -119,6 +134,7 @@ const handlers = {
 		db.receipts = db.receipts.filter((r) => r.orgId !== org.id)
 		db.reimbursements = db.reimbursements.filter((r) => r.orgId !== org.id)
 		db.cashIn = db.cashIn.filter((c) => c.orgId !== org.id)
+		db.snapshots = db.snapshots.filter((s) => s.orgId !== org.id)
 		db.organizations = db.organizations.filter((o) => o.id !== org.id)
 		return { deleted: org.id }
 	},
@@ -349,7 +365,7 @@ const handlers = {
 // Path-parameter routes: registered separately so the exact-match
 // table stays readable.
 const paramHandlers = [
-	[/^PATCH \/organizations\/([^/]+)$/, handlers['PATCH /organizations/:id']],
+	[/^PUT \/organizations\/([^/]+)$/, handlers['PUT /organizations/:id']],
 	[/^GET \/organizations\/([^/]+)\/impact$/, handlers['GET /organizations/:id/impact']],
 	[/^DELETE \/organizations\/([^/]+)$/, handlers['DELETE /organizations/:id']],
 	[/^GET \/organizations\/([^/]+)\/teams$/, handlers['GET /organizations/:id/teams']],
@@ -390,11 +406,9 @@ export default function resolve(key) {
 function briefOrg(org) {
 	return {
 		id: org.id,
-		name: org.name,
+		orgName: org.name,
+		ownerId: session.ownerId,
 		createdAt: org.createdAt,
-		syncedAt: org.syncedAt,
-		receipts: db.receipts.filter((r) => r.orgId === org.id).length,
-		teams: db.teams.filter((t) => t.orgId === org.id).length,
 	}
 }
 

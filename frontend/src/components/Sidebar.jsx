@@ -3,7 +3,7 @@ import { button } from './button.js'
 import Icon from './Icon.jsx'
 import { ConfirmModal } from './Modal.jsx'
 import { useCurrentUser } from '../context/AuthContext.jsx'
-import { useOrganizations } from '../context/OrganizationContext.jsx'
+import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 
 // Nav model (doc 6.1): collapsible groups, click to open, the active
 // page's group starts open. Below 560px the bar becomes an icon rail.
@@ -49,7 +49,7 @@ export default function Sidebar({ page, goTo, onWidthChange }) {
 		[GROUPS_BY_PAGE[page] ?? 'finance']: true,
 	}))
 	const { user, signOut } = useCurrentUser()
-	const { selected } = useOrganizations()
+	const selected = useSelectedOrganization()
 	const [confirmSignOut, setConfirmSignOut] = useState(false)
 	const [resizing, setResizing] = useState(false)
 
@@ -155,7 +155,7 @@ export default function Sidebar({ page, goTo, onWidthChange }) {
 								<Icon name="grid" size={13} />
 							</div>
 							<span className="truncate text-[12px] font-bold text-ink">
-								{selected?.name ?? 'None selected'}
+								{selected?.orgName ?? 'None selected'}
 							</span>
 						</div>
 					</div>

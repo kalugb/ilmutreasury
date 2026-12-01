@@ -3,13 +3,13 @@ import { PageHeader, Panel, PanelHead, EmptyState, IconTile, input, toolbarContr
 import { button, rowButton } from '../components/button.js'
 import Modal from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
-import { useSelectedOrganization } from '../context/OrganizationContext.jsx'
+import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import { useToast } from '../context/ToastContext.jsx'
 import * as teamsApi from '../api/teams.js'
 import { formatMoney } from '../utils/format.js'
 
 export default function TeamManagement() {
-	const { selected } = useSelectedOrganization()
+	const selected = useSelectedOrganization()
 	const toast = useToast()
 	const [teams, setTeams] = useState(null)
 	const [search, setSearch] = useState('')
@@ -96,7 +96,7 @@ export default function TeamManagement() {
 									<div className="min-w-0 flex-1">
 										<h3 className="font-display text-[18px] tracking-[-0.03em] text-ink">{team.name}</h3>
 										<p className="mt-0.5 text-xs text-muted">
-											{team.members.length} member{team.members.length === 1 ? '' : 's'} · {selected.name}
+											{team.members.length} member{team.members.length === 1 ? '' : 's'} · {selected.orgName}
 										</p>
 									</div>
 									<div className="flex gap-2">
@@ -155,7 +155,7 @@ export default function TeamManagement() {
 				<ConfirmDeleteTeam
 					key={confirmDelete.id}
 					team={confirmDelete}
-					orgName={selected.name}
+					orgName={selected.orgName}
 					onClose={() => setConfirmDelete(null)}
 					onDeleted={() => {
 						setConfirmDelete(null)

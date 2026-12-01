@@ -4,7 +4,7 @@ import { button } from '../components/button.js'
 import Modal, { ConfirmModal } from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
 import ZoomableImage from '../components/ZoomableImage.jsx'
-import { useSelectedOrganization } from '../context/OrganizationContext.jsx'
+import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import { useToast } from '../context/ToastContext.jsx'
 import * as receiptsApi from '../api/receipts.js'
 import * as teamsApi from '../api/teams.js'
@@ -25,7 +25,7 @@ const stored = (key, fallback) => {
 }
 
 export default function Folders() {
-	const { selected } = useSelectedOrganization()
+	const selected = useSelectedOrganization()
 	const toast = useToast()
 
 	const [teams, setTeams] = useState([])

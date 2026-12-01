@@ -29,24 +29,28 @@ export const db = {
 	users: [
 		{
 			id: 'user_1',
+			userKey: 'user_1',
 			username: 'danieltan',
 			displayName: 'Daniel Tan',
 			email: 'daniel.tan@club.edu.my',
 		},
 		{
 			id: 'user_2',
+			userKey: 'user_2',
 			username: 'amirah',
 			displayName: 'Amirah Yusof',
 			email: 'amirah.y@club.edu.my',
 		},
 		{
 			id: 'user_3',
+			userKey: 'user_3',
 			username: 'kevinw',
 			displayName: 'Kevin Wong',
 			email: 'kevin.wong@club.edu.my',
 		},
 		{
 			id: 'user_4',
+			userKey: 'user_4',
 			username: 'priya',
 			displayName: 'Priya Nair',
 			email: 'priya.nair@club.edu.my',
@@ -65,6 +69,9 @@ export const db = {
 			createdAt: daysAgo(90),
 			syncedAt: daysAgo(3),
 		},
+	],
+	snapshots: [
+		{ id: 'snap_1', orgId: 'org_1', label: 'October close', date: daysAgo(30) },
 	],
 	teams: [
 		{
@@ -235,10 +242,64 @@ export const db = {
 	googleEmail: 'daniel.tan@club.edu.my',
 }
 
-// session store (auth)
+// session store (auth). The token is persisted so reloads keep the
+// user signed in: sessionStorage by default, localStorage when
+// "Remember me" was checked (survives browser restarts).
+const TOKEN_KEY = 'mock:session-token'
+const SIGNED_OUT_KEY = 'mock:signed-out'
+
+function readStoredToken() {
+	try {
+		return sessionStorage.getItem(TOKEN_KEY) ?? localStorage.getItem(TOKEN_KEY)
+	} catch {
+		return null
+	}
+}
+
+function readSignedOut() {
+	try {
+		return sessionStorage.getItem(SIGNED_OUT_KEY) === '1'
+	} catch {
+		return false
+	}
+}
+
+export function setSession(userId, remember = false) {
+	session.token = userId
+	session.remember = remember
+	session.signedOut = false
+	try {
+		sessionStorage.removeItem(TOKEN_KEY)
+		localStorage.removeItem(TOKEN_KEY)
+		sessionStorage.removeItem(SIGNED_OUT_KEY)
+		if (userId !== null) {
+			const store = remember ? localStorage : sessionStorage
+			store.setItem(TOKEN_KEY, userId)
+		}
+	} catch {
+		// Storage unavailable: session stays in memory for this page only.
+	}
+}
+
+export function clearSession() {
+	setSession(null)
+	// Explicit sign-out must survive reloads, unlike the dev auto-login.
+	session.signedOut = true
+	try {
+		sessionStorage.setItem(SIGNED_OUT_KEY, '1')
+	} catch {
+		/* ignore */
+	}
+}
+
+// Default dev user (first seeded user) is signed in whenever no stored
+// token exists and the user has not explicitly signed out, so the app
+// never blocks on the login screen.
 export const session = {
-	token: null,
+	token: readSignedOut() ? null : (readStoredToken() ?? db.users[0].id),
 	remember: false,
+	signedOut: readSignedOut(),
+	ownerId: 'user_1',
 }
 
 export function findTeamSpent(orgId) {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { PageHeader, Panel, PanelHead, KpiCard, Pill, th, td } from '../components/ui.jsx'
 import { button } from '../components/button.js'
 import Icon from '../components/Icon.jsx'
-import { useSelectedOrganization } from '../context/OrganizationContext.jsx'
+import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import * as teamsApi from '../api/teams.js'
 import * as receiptsApi from '../api/receipts.js'
 import * as cashflowApi from '../api/cashflow.js'
@@ -11,7 +11,7 @@ import { formatMoney } from '../utils/format.js'
 const cache = new Map()
 
 export default function Dashboard({ goTo }) {
-	const { selected } = useSelectedOrganization()
+	const selected = useSelectedOrganization()
 	const [data, setData] = useState(null)
 	const [updating, setUpdating] = useState(false)
 	const [stale, setStale] = useState(false)
@@ -90,7 +90,7 @@ export default function Dashboard({ goTo }) {
 		<>
 			<PageHeader
 				eyebrow={today}
-				title={`${selected.name} overview`}
+				title={`${selected.orgName} overview`}
 				subtitle={
 					updating
 						? 'Updating…'

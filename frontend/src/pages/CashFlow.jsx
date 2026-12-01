@@ -4,7 +4,7 @@ import { button, rowButton } from '../components/button.js'
 import Modal, { ConfirmModal } from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
 import ZoomableImage from '../components/ZoomableImage.jsx'
-import { useSelectedOrganization } from '../context/OrganizationContext.jsx'
+import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import { useToast } from '../context/ToastContext.jsx'
 import * as cashflowApi from '../api/cashflow.js'
 import * as receiptsApi from '../api/receipts.js'
@@ -49,7 +49,7 @@ export default function CashFlow() {
 }
 
 function FlowTab() {
-	const { selected } = useSelectedOrganization()
+	const selected = useSelectedOrganization()
 	const [cashIn, setCashIn] = useState(null)
 	const [reimbursements, setReimbursements] = useState(null)
 	const [typeFilter, setTypeFilter] = useState('all')
@@ -202,7 +202,7 @@ function FilterSegment({ active, children, ...props }) {
 }
 
 function CashInTab() {
-	const { selected } = useSelectedOrganization()
+	const selected = useSelectedOrganization()
 	const toast = useToast()
 	const [entries, setEntries] = useState(null)
 	const [search, setSearch] = useState('')
@@ -502,7 +502,7 @@ function CashInModal({ initial, orgId, onClose, onSaved }) {
 }
 
 function ReimbursementTab() {
-	const { selected } = useSelectedOrganization()
+	const selected = useSelectedOrganization()
 	const toast = useToast()
 	const [records, setRecords] = useState(null)
 	const [receipts, setReceipts] = useState([])

@@ -53,7 +53,10 @@ export function AuthProvider({ children }) {
 
 	const signOut = useCallback(async () => {
 		await authApi.signout()
-		sessionStorage.clear()
+		// Drop this tab's page and selected-organization state, but keep
+		// other tab-independent settings (remember-me, mock token).
+		sessionStorage.removeItem('page')
+		sessionStorage.removeItem('selectedOrganization')
 		setUser(null)
 	}, [])
 
