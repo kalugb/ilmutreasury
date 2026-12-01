@@ -7,6 +7,7 @@ requires-python = ">=3.13"
 dependencies = [
     "anyio>=4.16.0",
     "fastapi>=0.165.0",
+    "httpx>=0.28.1",
     "pymongo[srv]>=4.20.2",
     "python-dotenv>=1.2.4",
     "supabase>=2.34.1",

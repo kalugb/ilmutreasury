@@ -191,7 +191,7 @@ export default function Login() {
 								{mode === 'verify' && (
 									<>
 										<p className="text-[13px] text-muted">
-											Enter the code for <span className="font-bold text-ink">{values.email}</span>. For this demo it is <span className="font-bold text-ink">123456</span>.
+											Enter the code for <span className="font-bold text-ink">{values.email}</span>.
 										</p>
 										<input
 											type="text"

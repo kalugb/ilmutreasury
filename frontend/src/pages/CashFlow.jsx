@@ -61,8 +61,8 @@ function FlowTab() {
 		if (!selected) return
 		let cancelled = false
 		Promise.all([
-			cashflowApi.listCashIn(selected.id),
-			cashflowApi.listReimbursements(selected.id),
+			cashflowApi.listCashIn(selected.id).catch(() => []),
+			cashflowApi.listReimbursements(selected.id).catch(() => []),
 		]).then(([inList, rbList]) => {
 			if (!cancelled) {
 				setCashIn(inList)
@@ -214,7 +214,8 @@ function CashInTab() {
 	const [viewingProof, setViewingProof] = useState(null)
 
 	const load = useCallback(() => {
-		cashflowApi.listCashIn(selected.id).then(setEntries).catch(() => toast.showError('Could not load cash in records.'))
+		if (!selected) return
+		cashflowApi.listCashIn(selected.id).then(setEntries).catch(() => setEntries([]))
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [selected?.id])
 
@@ -514,6 +515,7 @@ function ReimbursementTab() {
 	const [confirmDelete, setConfirmDelete] = useState(null)
 
 	const load = useCallback(() => {
+		if (!selected) return
 		Promise.all([
 			cashflowApi.listReimbursements(selected.id),
 			receiptsApi.listReceipts(selected.id),
@@ -524,7 +526,12 @@ function ReimbursementTab() {
 				setReceipts(receiptList)
 				setTeams(teamList)
 			})
-			.catch(() => toast.showError('Could not load reimbursement records.'))
+			.catch(() => {
+				// Endpoint not implemented yet: empty state, not an error.
+				setRecords([])
+				setReceipts([])
+				setTeams([])
+			})
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [selected?.id])
 

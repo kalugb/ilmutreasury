@@ -6,6 +6,7 @@ import BlurText from '../components/BlurText.jsx'
 import { button, rowButton } from '../components/button.js'
 import { ConfirmModal } from '../components/Modal.jsx'
 import { useCurrentUser } from '../context/AuthContext.jsx'
+import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import * as agentApi from '../api/agent.js'
 
 // Full-height chat: session rail on the left, messages + composer on
@@ -13,6 +14,7 @@ import * as agentApi from '../api/agent.js'
 
 export default function Agent() {
 	const { user } = useCurrentUser()
+	const selected = useSelectedOrganization()
 	const [conversations, setConversations] = useState([])
 	const [activeId, setActiveId] = useState(null)
 	const [messages, setMessages] = useState([])
@@ -30,7 +32,7 @@ export default function Agent() {
 		agentApi.listConversations().then((list) => {
 			setConversations(list)
 			if (list.length > 0) setActiveId(list[0].id)
-		})
+		}).catch(() => setConversations([]))
 	}, [])
 
 	useEffect(() => {
@@ -38,7 +40,7 @@ export default function Agent() {
 		agentApi.getConversation(activeId).then((conversation) => {
 			setMessages(conversation.messages ?? [])
 			setFailed(false)
-		})
+		}).catch(() => setMessages([]))
 	}, [activeId])
 
 	useEffect(() => {
@@ -46,10 +48,14 @@ export default function Agent() {
 	}, [messages, streamText, streamFile])
 
 	const newChat = async () => {
-		const conversation = await agentApi.createConversation()
-		setConversations((list) => [conversation, ...list])
-		setActiveId(conversation.id)
-		setMessages([])
+		try {
+			const conversation = await agentApi.createConversation(selected?.id)
+			setConversations((list) => [conversation, ...list])
+			setActiveId(conversation.id)
+			setMessages([])
+		} catch {
+			setFailed(true)
+		}
 	}
 
 	const send = async () => {
@@ -64,16 +70,23 @@ export default function Agent() {
 		setStreamFile(null)
 		setFailed(false)
 
-		if (!activeId) {
-			const conversation = await agentApi.createConversation()
-			setConversations((list) => [conversation, ...list])
-			setActiveId(conversation.id)
-		} else {
-			await agentApi.postUserMessage(activeId, { text }).catch(() => {})
+		let conversationId = activeId
+		if (!conversationId) {
+			try {
+				const conversation = await agentApi.createConversation(selected?.id)
+				setConversations((list) => [conversation, ...list])
+				setActiveId(conversation.id)
+				conversationId = conversation.id
+			} catch {
+				setFailed(true)
+				setStreaming(false)
+				return
+			}
 		}
 
 		let assembled = ''
-		stopStreamRef.current = agentApi.streamAssistantReply(activeId, {
+		stopStreamRef.current = await agentApi.streamAssistantReply(conversationId, {
+			text,
 			onToken: (token) => {
 				assembled += token
 				setStreamText(assembled)
@@ -88,7 +101,7 @@ export default function Agent() {
 				setStreamText('')
 				setStreaming(false)
 				setConversations((list) =>
-					list.map((c) => (c.id === activeId ? { ...c, title: c.messages?.length ? c.title : text.slice(0, 40) } : c)),
+					list.map((c) => (c.id === conversationId ? { ...c, title: c.messages?.length ? c.title : text.slice(0, 40) } : c)),
 				)
 			},
 			onError: () => {
@@ -104,11 +117,14 @@ export default function Agent() {
 	}
 
 	const regenerate = () => {
-		if (streaming) return
+		if (streaming || !activeId) return
+		const lastUser = [...messages].reverse().find((m) => m.role === 'user')
+		if (!lastUser) return
 		setMessages((list) => list.filter((m) => m.role === 'user'))
 		setStreaming(true)
 		let assembled = ''
 		agentApi.streamAssistantReply(activeId, {
+			text: lastUser.text,
 			onToken: (token) => {
 				assembled += token
 				setStreamText(assembled)
@@ -116,6 +132,10 @@ export default function Agent() {
 			onDone: () => {
 				setMessages((list) => [...list, { id: `assistant_${Date.now()}`, role: 'assistant', text: assembled }])
 				setStreamText('')
+				setStreaming(false)
+			},
+			onError: () => {
+				setFailed(true)
 				setStreaming(false)
 			},
 		})

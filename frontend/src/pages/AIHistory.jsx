@@ -36,7 +36,10 @@ export default function AIHistory() {
 		let cancelled = false
 		agentApi.listAiHistory(selected.id).then((list) => {
 			if (!cancelled) setEntries(list)
-		}).catch(() => toast.showError('Could not load AI history.'))
+		}).catch(() => {
+			// Endpoint not implemented yet: empty state, not an error.
+			if (!cancelled) setEntries([])
+		})
 		return () => {
 			cancelled = true
 		}

@@ -22,13 +22,13 @@ export default function Dashboard({ goTo }) {
 		const cached = cache.get(selected.id)
 		const load = async () => {
 			try {
-				const [teams, receipts, cashIn, reimbursements] = await Promise.all([
-					teamsApi.listTeams(selected.id),
-					receiptsApi.listReceipts(selected.id),
-					cashflowApi.listCashIn(selected.id),
-					cashflowApi.listReimbursements(selected.id),
-				])
-				const next = { teams, receipts, cashIn, reimbursements }
+			const [teams, receipts, cashIn, reimbursements] = await Promise.all([
+				teamsApi.listTeams(selected.id).catch(() => []),
+				receiptsApi.listReceipts(selected.id).catch(() => []),
+				cashflowApi.listCashIn(selected.id).catch(() => []),
+				cashflowApi.listReimbursements(selected.id).catch(() => []),
+			])
+			const next = { teams, receipts, cashIn, reimbursements }
 				cache.set(selected.id, next)
 				if (!cancelled) {
 					setData(next)

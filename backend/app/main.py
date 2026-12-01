@@ -1,14 +1,32 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import organization, teams
+from app.routers import agent, auth, organization, teams
 from app.services.mongodb.mongodb_ops import MongoService
 
 logging.basicConfig(level=logging.INFO)
 
-app = FastAPI()
+mongo_service = MongoService()
+mongo_service.connect()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Dev default user (userKey "1") exists before the first session.
+    if mongo_service.client is not None:
+        from app.routers.auth import ensure_default_user
+
+        await ensure_default_user(mongo_service)
+    app.state.mongo = mongo_service
+    app.state.history_mongo = mongo_service.history_db
+    yield
+    mongo_service.close()
+
+
+app = FastAPI(lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -18,11 +36,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-mongo_service = MongoService()
-mongo_service.connect()
-app.state.mongo = mongo_service
-app.state.history_mongo = mongo_service.history_db
-
+app.include_router(auth.router)
+app.include_router(agent.router)
 app.include_router(organization.router)
 app.include_router(teams.router)
 

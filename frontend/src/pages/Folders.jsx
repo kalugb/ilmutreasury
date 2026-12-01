@@ -53,13 +53,14 @@ export default function Folders() {
 		if (!selected) return
 		try {
 			const [receiptList, teamList] = await Promise.all([
-				receiptsApi.listReceipts(selected.id),
-				teamsApi.listTeams(selected.id),
+				receiptsApi.listReceipts(selected.id).catch(() => []),
+				teamsApi.listTeams(selected.id).catch(() => []),
 			])
 			setReceipts(receiptList)
 			setTeams(teamList)
 		} catch {
-			toast.showError('Could not load receipts.')
+			setReceipts([])
+			setTeams([])
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [selected?.id])

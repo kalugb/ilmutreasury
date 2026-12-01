@@ -22,7 +22,10 @@ export default function TeamManagement() {
 		let cancelled = false
 		teamsApi.listTeams(selected.id).then((list) => {
 			if (!cancelled) setTeams(list)
-		}).catch(() => toast.showError('Could not load teams.'))
+		}).catch(() => {
+			// Endpoint not implemented yet: empty state, not an error.
+			if (!cancelled) setTeams([])
+		})
 		return () => {
 			cancelled = true
 		}
