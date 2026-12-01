@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PageHeader, Panel, PanelHead, Pill, IconTile, input } from '../components/ui.jsx'
 import { button } from '../components/button.js'
 import Modal, { ConfirmModal } from '../components/Modal.jsx'
@@ -153,20 +153,47 @@ function ToggleRow({ title, description, checked, onChange }) {
 }
 
 function IntegrationCard() {
-	const { connected, email, loading, refresh } = useGoogleIntegration()
+	const { connected, accountEmail, loading, refresh } = useGoogleIntegration()
 	const toast = useToast()
 	const [confirmDisconnect, setConfirmDisconnect] = useState(false)
-	const [busy, setBusy] = useState(false)
+	const [busy, setBusy]
+		= useState(false)
+	const handledReturn = useRef(false)
+
+	// Returning from Google consent (<FRONTEND_URL>/?googleDrive=…):
+	// strip the param and toast once per mount (doc 09 §4.2).
+	useEffect(() => {
+		if (handledReturn.current) return
+		handledReturn.current = true
+		const params = new URLSearchParams(window.location.search)
+		const status = params.get('googleDrive')
+		if (!status) return
+		window.history.replaceState({}, '', window.location.pathname)
+		if (status === 'connected') toast.show('Google Drive connected')
+		else toast.showError('Could not connect Google Drive. Please try again.')
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [])
+
+	const connect = async () => {
+		setBusy(true)
+		try {
+			const { authUrl } = await settingsApi.connectDrive()
+			window.location.assign(authUrl)
+		} catch (err) {
+			toast.showError(err.response?.data?.detail ?? 'Failed to connect Google')
+			setBusy(false)
+		}
+	}
 
 	const disconnect = async () => {
 		setBusy(true)
 		try {
-			await settingsApi.disconnectGoogle()
+			await settingsApi.disconnectDrive()
 			await refresh()
 			setConfirmDisconnect(false)
-			toast.show('Google Drive disconnected.')
+			toast.show('Google disconnected successfully')
 		} catch {
-			toast.showError('Could not disconnect Google.')
+			toast.showError('Failed to disconnect Google')
 		} finally {
 			setBusy(false)
 		}
@@ -189,29 +216,14 @@ function IntegrationCard() {
 					</div>
 					<p className="mt-1.5 text-[13px] leading-[1.55] text-muted">
 						{connected
-							? `Syncing receipts from Drive as ${email}.`
-							: 'Connect Drive to pull receipts from team folders automatically.'}
+							? `Connected as ${accountEmail}. Your organizations' teams sync receipts from this Drive.`
+							: 'Connect Google Drive to import receipt files and keep your records organized.'}
 					</p>
 				</div>
 				{!loading && (connected ? (
 					<button type="button" className={button.secondary} onClick={() => setConfirmDisconnect(true)}>Disconnect</button>
 				) : (
-					<button
-						type="button"
-						className={button.primary}
-						onClick={async () => {
-							setBusy(true)
-							try {
-								await settingsApi.connectGoogle()
-								await refresh()
-								toast.show('Google Drive connected.')
-							} catch {
-								toast.showError('Could not connect Google.')
-							} finally {
-								setBusy(false)
-							}
-						}}
-					>
+					<button type="button" className={button.primary} disabled={busy} onClick={connect}>
 						{busy && <Icon name="spinner" size={16} className="animate-spin" />}
 						{busy ? 'Connecting…' : 'Connect Google'}
 					</button>

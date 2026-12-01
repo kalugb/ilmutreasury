@@ -20,7 +20,9 @@ mongo.connect()
 assert mongo.client is not None, "MongoDB is not available"
 
 db = mongo.db
-db.organizations.delete_many({})
+# Only wipe this test's own fixtures; real user data (the default dev
+# user's orgs) must survive test runs.
+db.organizations.delete_many({"ownerId": {"$in": ["owner_a", "owner_b"]}})
 db.user.delete_many({"userKey": {"$in": ["owner_a", "owner_b"]}})
 db.user.insert_one({"userKey": "owner_a", "username": "a"})
 db.user.insert_one({"userKey": "owner_b", "username": "b"})

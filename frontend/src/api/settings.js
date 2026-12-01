@@ -10,17 +10,19 @@ export async function updateProfile({ displayName }) {
 	return data
 }
 
-export async function getGoogleIntegration() {
-	const { data } = await client.get('/me/google')
+// Google Drive connection (doc 09). The token never crosses the API;
+// only the status shape does.
+export async function driveStatus() {
+	const { data } = await client.get('/users/me/google-drive')
 	return data
 }
 
-export async function connectGoogle() {
-	const { data } = await client.post('/me/google/connect')
+export async function connectDrive() {
+	const { data } = await client.post('/users/me/google-drive/connect')
 	return data
 }
 
-export async function disconnectGoogle() {
-	const { data } = await client.post('/me/google/disconnect')
+export async function disconnectDrive() {
+	const { data } = await client.delete('/users/me/google-drive')
 	return data
 }

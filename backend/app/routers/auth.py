@@ -198,15 +198,3 @@ async def update_profile(
         user = await mongo.read(USERS_COLLECTION, {"userKey": user["userKey"]})
     return _public_user(user)
 
-
-# Google Drive integration arrives with its feature doc; stubs keep the
-# Settings page rendering without error toasts.
-@router.get("/me/google")
-async def google_status():
-    return {"connected": False, "email": None}
-
-
-@router.post("/me/google/connect")
-@router.post("/me/google/disconnect")
-async def google_stub():
-    return {"connected": False, "email": None}

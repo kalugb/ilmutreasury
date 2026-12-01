@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getGoogleIntegration } from '../api/settings.js'
+import { driveStatus } from '../api/settings.js'
 
-// Google Drive connection status, refreshed on demand (doc 7.10).
+// Google Drive connection status, refreshed on demand (doc 09).
 export function useGoogleIntegration() {
-	const [state, setState] = useState({ connected: false, email: null, loading: true })
+	const [state, setState] = useState({ connected: false, accountEmail: null, loading: true })
 
 	const refresh = useCallback(async () => {
 		setState((prev) => ({ ...prev, loading: true }))
 		try {
-			const data = await getGoogleIntegration()
+			const data = await driveStatus()
 			setState({ ...data, loading: false })
 		} catch {
 			setState((prev) => ({ ...prev, loading: false }))

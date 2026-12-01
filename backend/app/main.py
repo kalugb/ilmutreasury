@@ -4,7 +4,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import agent, auth, organization, teams
+from app.routers import agent, auth, google_connect, organization, teams, users
+from app.services.google import drive_tokens
 from app.services.mongodb.mongodb_ops import MongoService
 
 logging.basicConfig(level=logging.INFO)
@@ -20,6 +21,13 @@ async def lifespan(app: FastAPI):
         from app.routers.auth import ensure_default_user
 
         await ensure_default_user(mongo_service)
+        try:
+            count = drive_tokens.connected_count(mongo_service.db)
+            logging.getLogger(__name__).info(
+                "Google Drive connections: %d", count
+            )
+        except Exception:
+            pass
     app.state.mongo = mongo_service
     app.state.history_mongo = mongo_service.history_db
     yield
@@ -40,6 +48,8 @@ app.include_router(auth.router)
 app.include_router(agent.router)
 app.include_router(organization.router)
 app.include_router(teams.router)
+app.include_router(users.router)
+app.include_router(google_connect.router)
 
 
 @app.get("/api/health")
