@@ -1,1 +1,104 @@
-@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
+@import 'tailwindcss';
+
+@theme {
+  --font-body: 'DM Sans', Arial, sans-serif;
+  --font-display: Manrope, Arial, sans-serif;
+
+  --color-paper: oklch(98.5% 0.008 90);
+  --color-sidebar: oklch(99.2% 0.004 90);
+  --color-ink: oklch(25% 0.025 260);
+  --color-muted: oklch(55% 0.025 260);
+  --color-line: oklch(91.5% 0.018 90);
+  --color-blue: oklch(48% 0.17 255);
+  --color-blue-dark: oklch(40% 0.16 255);
+  --color-blue-soft: oklch(94% 0.035 255);
+  --color-blue-ring: oklch(75% 0.13 255 / 0.7);
+  --color-green: oklch(53% 0.14 150);
+  --color-green-soft: oklch(93% 0.04 150);
+  --color-brown: oklch(48% 0.09 55);
+  --color-brown-dark: oklch(34% 0.08 55);
+  --color-brown-soft: oklch(93% 0.035 75);
+  --color-red: oklch(55% 0.2 27);
+  --color-red-soft: oklch(94% 0.04 27);
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --animate-blur-in: blur-in 0.42s var(--ease-out) both;
+  --animate-slide-in: slide-in 0.3s var(--ease-out) both;
+  --animate-fade-slide: fade-slide-in 0.25s var(--ease-out) both;
+}
+
+@keyframes blur-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translateY(0);
+  }
+}
+
+@keyframes slide-in {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes fade-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(var(--enter-x, 12px));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@layer base {
+  :root {
+    font-family: var(--font-body);
+    color-scheme: light;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    min-width: 320px;
+    color: var(--color-ink);
+    background: var(--color-paper);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+}
+
+@utility animate-fade-slide {
+  animation: fade-slide-in 0.25s var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+
+  .animate-fade-slide {
+    animation: none !important;
+  }
+}
