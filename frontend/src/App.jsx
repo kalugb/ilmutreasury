@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 function App() {
-  const [message, setMessage] = useState<string>('')
+  const [message, setMessage] = useState('')
 
   useEffect(() => {
     fetch('/api/health')
