@@ -11,6 +11,7 @@ const MAX = 5
 
 export default function ZoomableImage({ src, alt = '', className = '', heightClass = 'h-[72vh]', fallback, spinner = true, children }) {
 	const boxRef = useRef(null)
+	const imgRef = useRef(null)
 	const [zoom, setZoom] = useState(1)
 	const [offset, setOffset] = useState({ x: 0, y: 0 })
 	const [dragging, setDragging] = useState(false)
@@ -54,6 +55,11 @@ export default function ZoomableImage({ src, alt = '', className = '', heightCla
 	useEffect(() => {
 		// eslint-disable-next-line react-hooks/set-state-in-effect
 		setStatus('loading')
+		// A cached image can finish loading before this effect runs, so
+		// onLoad never fires afterwards — re-check completeness here.
+		if (imgRef.current?.complete) {
+			setStatus(imgRef.current.naturalWidth > 0 ? 'ok' : 'error')
+		}
 	}, [src])
 
 	const startDrag = (event) => {
@@ -97,6 +103,7 @@ export default function ZoomableImage({ src, alt = '', className = '', heightCla
 				</div>
 			)}
 			<img
+				ref={imgRef}
 				src={src}
 				alt={alt}
 				draggable={false}
