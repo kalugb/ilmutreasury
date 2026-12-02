@@ -6,7 +6,6 @@ import client, { refreshSession } from './client.js'
 import { getTeams } from './teams.js'
 
 export const SYNC_TIMEOUT_MS = 120000
-export const API_BASE_URL = '/api'
 
 export const receiptsAPI = {
 	getReceipts(teamId, refresh = false) {
@@ -163,7 +162,7 @@ export function toReceipt(r) {
 		amount: r.receiptAmount ?? 0,
 		category: r.source === 'local_upload' ? 'Local upload' : 'Google Drive',
 		source: r.source === 'local_upload' ? 'manual' : 'google',
-		thumbnail: API_BASE_URL + r.thumbnail,
+		thumbnail: r.thumbnail, // backend path already starts with /api
 		reimbursed: r.reimbursed,
 		reimbursement: r.reimbursement,
 		duplicate: r.duplicate,

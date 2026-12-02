@@ -677,7 +677,10 @@ export default function Folders({ goTo }) {
 				<AddReceiptModal
 					open
 					onClose={() => setAddOpen(false)}
-					onUpload={handleUploadReceipt}
+					onUpload={async (formData) => {
+						await handleUploadReceipt(formData)
+						setAddOpen(false)
+					}}
 					scanContext={{ ownerId: selected.ownerId, orgId: selected.id, teamId: team.id }}
 				/>
 			)}

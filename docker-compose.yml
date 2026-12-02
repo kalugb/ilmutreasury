@@ -1,0 +1,16 @@
+# Dev infrastructure. Start with: docker compose up -d
+# Redis backs the receipt cache (services/cache.py) and sessions
+# (services/users.py); both fall back to in-process when it's down.
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+
+volumes:
+  redis-data:
