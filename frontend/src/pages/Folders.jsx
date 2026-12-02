@@ -383,9 +383,8 @@ export default function Folders({ goTo }) {
 	}
 
 	const handleFillAll = async (unsetNow) => {
-		toast.show('AI is filling missing amounts…')
+		// Progress and completion are shown by the live bottom-right pill.
 		await bulk.start(team.id, unsetNow, { ownerId: selected?.ownerId, orgId: selected?.id })
-		toast.show('AI filled what it could. Review each receipt.')
 	}
 
 	const handleAmountsSave = async (receipt, patch) => {

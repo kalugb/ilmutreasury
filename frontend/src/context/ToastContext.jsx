@@ -1,9 +1,12 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../components/Icon.jsx'
 import { useSyncStatus } from './syncStatus.js'
+import { useBulkScan } from './BulkScanContext.jsx'
 
 // Shared toast stack (doc section 5.8): top-right, max 4 transient toasts
-// plus persistent status cards, 5 s default lifetime.
+// plus persistent status cards, 5 s default lifetime. The bulk AI scan
+// progress pill lives at the BOTTOM-right and updates live from
+// BulkScanContext, so it survives page switches and needs no refresh.
 
 const ToastContext = createContext(null)
 
@@ -42,6 +45,7 @@ export function ToastProvider({ children }) {
 		<ToastContext.Provider value={value}>
 			{children}
 			<ToastStack items={items} dismiss={dismiss} />
+			<BulkScanPill />
 		</ToastContext.Provider>
 	)
 }
@@ -90,4 +94,69 @@ function ToastStack({ items, dismiss }) {
 			))}
 		</div>
 	)
+}
+
+function BulkScanPill() {
+	// Live bulk AI scan progress: bottom-right, updates as each receipt
+	// finishes, visible on any page. Transient for a few seconds after
+	// the run ends so the final count is acknowledged without a refresh.
+	const bulk = useBulkScan()
+	const [showDone, setShowDone] = useState(false)
+	const doneTimer = useRef(null)
+
+	useEffect(() => {
+		if (!bulk.running) return
+		// eslint-disable-next-line react-hooks/set-state-in-effect
+		setShowDone(false)
+		if (doneTimer.current) {
+			clearTimeout(doneTimer.current)
+			doneTimer.current = null
+		}
+	}, [bulk.running, bulk.progress.total])
+
+	useEffect(() => {
+		if (bulk.running || bulk.finishedAt === 0) return
+		// eslint-disable-next-line react-hooks/set-state-in-effect
+		setShowDone(true)
+		if (doneTimer.current) clearTimeout(doneTimer.current)
+		doneTimer.current = setTimeout(() => setShowDone(false), 6000)
+		return () => {
+			if (doneTimer.current) {
+				clearTimeout(doneTimer.current)
+				doneTimer.current = null
+			}
+		}
+	}, [bulk.finishedAt, bulk.running])
+
+	if (bulk.running) {
+		return (
+			<div
+				role="status"
+				aria-live="polite"
+				className="fixed right-5 bottom-5 z-50 flex items-center gap-3 rounded-lg border border-line/50 bg-white px-4 py-3 shadow-xl animate-slide-in"
+			>
+				<Icon name="spinner" size={16} className="animate-spin text-blue" />
+				<span className="text-[13px] font-bold text-blue">
+					{`Filling with AI… receipt ${bulk.progress.scanned} of ${bulk.progress.total}`}
+				</span>
+			</div>
+		)
+	}
+	if (showDone && bulk.progress.total > 0) {
+		const complete = bulk.progress.scanned >= bulk.progress.total
+		return (
+			<div
+				role="status"
+				className="fixed right-5 bottom-5 z-50 flex items-center gap-3 rounded-lg border border-line/50 bg-white px-4 py-3 shadow-xl animate-slide-in"
+			>
+				<Icon name="check" size={16} className="text-green" />
+				<span className="text-[13px] font-medium text-ink">
+					{complete
+						? `AI filled what it could · ${bulk.progress.scanned} of ${bulk.progress.total} receipts scanned.`
+						: `AI run stopped · ${bulk.progress.scanned} of ${bulk.progress.total} receipts scanned.`}
+				</span>
+			</div>
+		)
+	}
+	return null
 }

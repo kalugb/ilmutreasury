@@ -21,11 +21,14 @@ export function BulkScanProvider({ children }) {
 	const [running, setRunning] = useState(false)
 	const [lastUpdate, setLastUpdate] = useState(null) // {id, receipt}
 	const [completed, setCompleted] = useState(0)
+	const [progress, setProgress] = useState({ scanned: 0, total: 0 })
+	const [finishedAt, setFinishedAt] = useState(0)
 	const cancelRef = useRef(false)
 
 	const start = useCallback(async (teamId, receipts, { ownerId, orgId } = {}) => {
 		cancelRef.current = false
 		setRunning(true)
+		setProgress({ scanned: 0, total: receipts.length })
 		let runId = null
 		let lastError = null
 		try {
@@ -61,6 +64,7 @@ export function BulkScanProvider({ children }) {
 					if (typeof lastError !== 'string') lastError = null
 				}
 				processed += 1
+				setProgress({ scanned: processed, total: receipts.length })
 			}
 			return processed
 		} finally {
@@ -71,6 +75,7 @@ export function BulkScanProvider({ children }) {
 				aiHistoryAPI.finishRun(runId, orgId, ownerId, outcome, lastError).catch(() => {})
 			}
 			setRunning(false)
+			setFinishedAt(Date.now())
 			setCompleted((n) => n + 1)
 		}
 	}, [])
@@ -80,7 +85,9 @@ export function BulkScanProvider({ children }) {
 	}, [])
 
 	return (
-		<BulkScanContext.Provider value={{ running, lastUpdate, completed, start, cancel }}>
+		<BulkScanContext.Provider
+			value={{ running, lastUpdate, completed, progress, finishedAt, start, cancel }}
+		>
 			{children}
 		</BulkScanContext.Provider>
 	)
