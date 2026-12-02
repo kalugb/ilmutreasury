@@ -15,6 +15,13 @@ GROQ_API_KEY = _env("GROQ_API_KEY")
 GROQ_MODEL = _env("GROQ_MODEL", "llama-3.3-70b-versatile")
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
+# Receipt-scan fallback provider (doc 14/16): when the Groq call fails
+# (bad request, quota, transport error) the same vision request goes to
+# NVIDIA NIM's OpenAI-compatible endpoint.
+NVIDIA_API_KEY = _env("NVIDIA_NIM_API_KEY")
+NVIDIA_MODEL = _env("NVIDIA_NIM_MODEL", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
+NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
+
 SYSTEM_PROMPT = (
     "You are AI Treasurer's assistant, a careful helper for a club or "
     "small-organization finance workspace. Answer in GitHub-flavoured "
@@ -71,17 +78,48 @@ async def scan_receipt_image(
     """Extract receipt fields from an image/PDF via the vision model.
 
     PDFs cannot be sent directly to the vision endpoint; the caller
-    rasterizes them first and passes image/png bytes.
+    rasterizes them first and passes image/png bytes. Falls back to the
+    NVIDIA NIM endpoint when the Groq call fails; `meta["provider"]`
+    records which model actually answered.
     """
-    if not GROQ_API_KEY:
+    if meta is not None:
+        meta.pop("provider", None)
+    try:
+        return await _scan_with(
+            GROQ_API_KEY, GROQ_MODEL, GROQ_CHAT_URL, name, mime, data, meta, "groq"
+        )
+    except Exception:
+        if not NVIDIA_API_KEY:
+            raise
+        logger.warning(
+            "Groq receipt scan failed; falling back to NVIDIA NIM",
+            exc_info=True,
+        )
+        return await _scan_with(
+            NVIDIA_API_KEY, NVIDIA_MODEL, NVIDIA_CHAT_URL,
+            name, mime, data, meta, "nvidia",
+        )
+
+
+async def _scan_with(
+    api_key: str | None,
+    model: str,
+    url: str,
+    name: str,
+    mime: str,
+    data: bytes,
+    meta: dict | None,
+    provider: str,
+) -> dict:
+    if not api_key:
         raise RuntimeError("LLM API key is not configured")
     if meta is not None:
         # Audit metadata (doc 16): which model answered.
-        meta["provider"] = "groq"
+        meta["provider"] = provider
     encoded = base64.b64encode(data).decode("ascii")
     data_url = f"data:{mime};base64,{encoded}"
     payload = {
-        "model": GROQ_MODEL,
+        "model": model,
         "stream": False,
         "messages": [
             {"role": "system", "content": SCAN_SYSTEM_PROMPT},
@@ -95,13 +133,15 @@ async def scan_receipt_image(
         ],
         "response_format": {"type": "json_object"},
     }
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
+    headers = {"Authorization": f"Bearer {api_key}"}
     async with httpx.AsyncClient(timeout=120) as client:
-        response = await client.post(
-            GROQ_CHAT_URL, json=payload, headers=headers
-        )
+        response = await client.post(url, json=payload, headers=headers)
         response.raise_for_status()
         content = response.json()["choices"][0]["message"]["content"]
+    return _parse_scan_result(content)
+
+
+def _parse_scan_result(content: str) -> dict:
     try:
         parsed = json.loads(content)
     except ValueError:
