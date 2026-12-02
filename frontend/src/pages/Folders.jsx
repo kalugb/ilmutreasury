@@ -323,6 +323,7 @@ export default function Folders({ goTo }) {
 
 	const handleDelete = async () => {
 		const targets = deleteTargets ?? []
+		const targetIds = new Set(targets.map((r) => r.id))
 		setDeleting(true)
 		try {
 			await receiptsAPI.remove(
@@ -330,7 +331,10 @@ export default function Folders({ goTo }) {
 				targets.map((r) => r.id),
 				targets.some((r) => r.reimbursement),
 			)
-			setReceipts((prev) => prev.filter((r) => !selectedIds.has(r.id)))
+			// Filter by the confirmed targets (works for both the select
+			// flow and a single delete from the preview modal).
+			setReceipts((prev) => prev.filter((r) => !targetIds.has(r.id)))
+			setPreviewList((prev) => prev.filter((r) => !targetIds.has(r.id)))
 			setDeleteTargets(null)
 			exitSelection()
 			setPreview(null)
