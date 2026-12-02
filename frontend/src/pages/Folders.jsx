@@ -531,7 +531,7 @@ export default function Folders({ goTo }) {
 							deleting={deleting}
 							refreshing={refreshing}
 							syncing={syncStatus === 'syncing' && syncTeamId === team.id}
-							canSync={Boolean(team.googleDriveFolderId)}
+							canSync={!drive.loading && drive.connected && Boolean(team.googleDriveFolderId)}
 							unsetCount={unsetCount}
 							localCount={localCount}
 							onRefresh={handleRefresh}

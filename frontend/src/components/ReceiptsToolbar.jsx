@@ -120,7 +120,11 @@ export default function ReceiptsToolbar({
 									className={button.secondary}
 									onClick={onSync}
 									disabled={syncing || !canSync}
-									title={canSync ? "Pull new receipts from the team's Drive folder" : 'Set a Google Drive folder for this team first'}
+									title={
+										canSync
+											? "Pull new receipts from the team's Drive folder"
+											: 'Google Drive is not connected, or this team has no folder ID set in Team Management'
+									}
 								>
 									<Icon name="sync" size={15} />
 									{syncing ? 'Syncing…' : 'Sync Google Drive'}
