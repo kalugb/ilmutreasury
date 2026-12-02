@@ -39,23 +39,24 @@ export default function ReceiptEditor({
 		setError('')
 		try {
 			const result = await onScan()
+			// Computed from the closure's `form` before setForm so
+			// `filled` is known when setAiNote runs (a setForm updater
+			// is deferred until the next render).
+			const next = { ...form }
 			let filled = 0
-			setForm((prev) => {
-				const next = { ...prev }
-				if (result.receiptName && prev.label === '') {
-					next.label = result.receiptName
-					filled += 1
-				}
-				if (result.receiptAmount != null && prev.amount === '' && !amountLocked) {
-					next.amount = String(result.receiptAmount)
-					filled += 1
-				}
-				if (result.description && prev.notes === '') {
-					next.notes = result.description
-					filled += 1
-				}
-				return next
-			})
+			if (result.receiptName && form.label === '') {
+				next.label = result.receiptName
+				filled += 1
+			}
+			if (result.receiptAmount != null && form.amount === '' && !amountLocked) {
+				next.amount = String(result.receiptAmount)
+				filled += 1
+			}
+			if (result.description && form.notes === '') {
+				next.notes = result.description
+				filled += 1
+			}
+			setForm(next)
 			setAiNote(
 				filled > 0
 					? `AI filled ${filled} field${filled === 1 ? '' : 's'}. Review, then save.`
