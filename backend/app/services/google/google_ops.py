@@ -36,7 +36,7 @@ class GoogleDriveService:
         upgrade.
         """
         import httplib2
-        from google.auth.transport.http import AuthorizedHttp
+        from google_auth_httplib2 import AuthorizedHttp
 
         request = self.service.files().get_media(
             fileId=file_id, supportsAllDrives=True
