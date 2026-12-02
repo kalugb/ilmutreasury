@@ -58,7 +58,7 @@ export default function Dashboard({ goTo }) {
 		weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
 	})
 
-	const counted = data.receipts.filter((receipt) => receipt.duplicateStatus !== 'confirmed')
+	const counted = data.receipts.filter((receipt) => receipt.duplicate?.status !== 'confirmed')
 	const totalSpent = counted.reduce((sum, receipt) => sum + (receipt.amount ?? 0), 0)
 	const totalBudget = data.teams.reduce((sum, team) => sum + team.budget, 0)
 	const remainingBudget = totalBudget - totalSpent
@@ -71,7 +71,7 @@ export default function Dashboard({ goTo }) {
 	const cashBalance = totalCashIn - totalReimbursed
 
 	const missingAmounts = counted.filter((receipt) => receipt.amount == null)
-	const pendingReview = counted.filter((receipt) => receipt.duplicateStatus === 'pending')
+	const pendingReview = counted.filter((receipt) => receipt.duplicate?.status === 'pending')
 	const pendingReimbursements = data.reimbursements.filter((record) => record.status !== 'reimbursed')
 
 	const recentReceipts = counted

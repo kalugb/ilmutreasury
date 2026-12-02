@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react'
 import Icon from '../components/Icon.jsx'
+import { useSyncStatus } from './syncStatus.js'
 
 // Shared toast stack (doc section 5.8): top-right, max 4 transient toasts
 // plus persistent status cards, 5 s default lifetime.
@@ -52,9 +53,18 @@ export function useToast() {
 }
 
 function ToastStack({ items, dismiss }) {
-	if (items.length === 0) return null
+	// The Drive-sync spinner pill sits above transient toasts and is
+	// visible on any page while a sync runs (doc 06 §4.9).
+	const syncing = useSyncStatus().status === 'syncing'
+	if (items.length === 0 && !syncing) return null
 	return (
 		<div className="fixed top-5 right-5 z-50 flex flex-col items-end gap-2">
+			{syncing && (
+				<div role="status" aria-live="polite" className="flex items-center gap-3 rounded-lg border border-line/50 bg-white px-4 py-3 shadow-xl">
+					<Icon name="spinner" size={16} className="animate-spin text-blue" />
+					<span className="text-[13px] font-bold text-blue">Syncing Google Drive…</span>
+				</div>
+			)}
 			{items.map((toast) => (
 				<div
 					key={toast.id}

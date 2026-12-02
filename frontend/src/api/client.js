@@ -40,4 +40,8 @@ client.interceptors.response.use(
 	},
 )
 
+export async function refreshSession() {
+	await client.post('/auth/refresh')
+}
+
 export default client

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import Icon from './Icon.jsx'
 
 // Scroll-wheel zoom toward the cursor, click-drag pan when zoomed,
 // 1x to 5x (doc section 5.10). Wheel must be non-passive so it can
@@ -8,11 +9,12 @@ const STEP = 1.5
 const MIN = 1
 const MAX = 5
 
-export default function ZoomableImage({ src, alt = '', className = '', heightClass = 'h-[72vh]', fallback, children }) {
+export default function ZoomableImage({ src, alt = '', className = '', heightClass = 'h-[72vh]', fallback, spinner = true, children }) {
 	const boxRef = useRef(null)
 	const [zoom, setZoom] = useState(1)
 	const [offset, setOffset] = useState({ x: 0, y: 0 })
 	const [dragging, setDragging] = useState(false)
+	const [status, setStatus] = useState('loading')
 	const dragStart = useRef(null)
 
 	const clampZoom = (value) => Math.min(MAX, Math.max(MIN, value))
@@ -49,6 +51,11 @@ export default function ZoomableImage({ src, alt = '', className = '', heightCla
 		if (zoom === 1) setOffset({ x: 0, y: 0 })
 	}, [zoom])
 
+	useEffect(() => {
+		// eslint-disable-next-line react-hooks/set-state-in-effect
+		setStatus('loading')
+	}, [src])
+
 	const startDrag = (event) => {
 		if (zoom === 1) return
 		event.preventDefault()
@@ -79,12 +86,23 @@ export default function ZoomableImage({ src, alt = '', className = '', heightCla
 			onMouseUp={endDrag}
 			onMouseLeave={endDrag}
 		>
-			{fallback}
+			{status === 'loading' && spinner && !fallback && (
+				<div className="absolute inset-0 z-10 flex items-center justify-center" aria-hidden="true">
+					<Icon name="spinner" size={22} className="animate-spin text-muted" />
+				</div>
+			)}
+			{fallback && status !== 'ok' && (
+				<div className="absolute inset-0 flex items-center justify-center text-muted" aria-hidden="true">
+					{fallback}
+				</div>
+			)}
 			<img
 				src={src}
 				alt={alt}
 				draggable={false}
-				className="absolute inset-0 h-full w-full object-contain select-none"
+				onLoad={() => setStatus('ok')}
+				onError={() => setStatus('error')}
+				className={`absolute inset-0 h-full w-full object-contain select-none ${status === 'ok' ? '' : 'invisible'}`}
 				style={{
 					transform: `translate(${offset.x}px, ${offset.y}px) scale(${zoom})`,
 					transition: dragging ? 'none' : 'transform 200ms var(--ease-out)',

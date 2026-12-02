@@ -95,3 +95,17 @@ export async function streamAssistantReply(conversationId, { text, onToken, onDo
 		reader.cancel().catch(() => {})
 	}
 }
+
+// Unstored receipt scan used by the upload modal (file is not yet a
+// receipt): backend route POST /api/agent/receipts/scan.
+export async function scanReceipt(file, { ownerId, orgId, teamId } = {}) {
+	const formData = new FormData()
+	formData.append('file', file)
+	if (ownerId != null) formData.append('ownerId', ownerId)
+	if (orgId != null) formData.append('orgId', orgId)
+	if (teamId != null) formData.append('teamId', teamId)
+	const { data } = await client.post('/agent/receipts/scan', formData, {
+		headers: { 'Content-Type': 'multipart/form-data' },
+	})
+	return data
+}

@@ -937,7 +937,7 @@ export function ReceiptPickerModal({ receipts, reimbursements, chosen, onClose, 
 							<div className="p-3">
 								<p className="truncate text-[13px] font-bold text-ink">{receipt.filename}</p>
 								<p className="mt-0.5 text-[11px] text-muted">
-									{receipt.amount == null ? 'Amount not set' : formatMoney(receipt.amount)}
+									{receipt.source === 'google' && !receipt.amount ? 'Amount not set' : formatMoney(receipt.amount ?? 0)}
 								</p>
 							</div>
 						</button>

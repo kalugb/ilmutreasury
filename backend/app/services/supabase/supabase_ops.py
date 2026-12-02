@@ -42,6 +42,37 @@ def _delete_sync(bucket: str, path: str) -> bool:
         return False
 
 
+def _upload_sync(bucket: str, path: str, data: bytes, content_type: str) -> None:
+    client = _get_client()
+    if client is None:
+        raise RuntimeError("Supabase is not configured")
+    client.storage.from_(bucket).upload(
+        path, data, {"content-type": content_type, "upsert": "true"}
+    )
+
+
+def _download_sync(bucket: str, path: str) -> bytes:
+    client = _get_client()
+    if client is None:
+        raise RuntimeError("Supabase is not configured")
+    response = client.storage.from_(bucket).download(path)
+    return bytes(response)
+
+
+async def upload_receipt(
+    storage_path: str, data: bytes, content_type: str
+) -> None:
+    await asyncio.get_running_loop().run_in_executor(
+        None, _upload_sync, RECEIPTS_BUCKET, storage_path, data, content_type
+    )
+
+
+async def download_receipt(storage_path: str) -> bytes:
+    return await asyncio.get_running_loop().run_in_executor(
+        None, _download_sync, RECEIPTS_BUCKET, storage_path
+    )
+
+
 async def delete_receipt(storage_path: str) -> bool:
     return await asyncio.get_running_loop().run_in_executor(
         None, _delete_sync, RECEIPTS_BUCKET, storage_path

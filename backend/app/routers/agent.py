@@ -7,10 +7,11 @@ import uuid
 from datetime import datetime, timezone
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.services import llm
 from app.services.llm import stream_chat_completion
 from app.services.users import current_owner_id
 
@@ -197,3 +198,38 @@ async def post_message(
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.post("/agent/receipts/scan")
+async def scan_receipt_file(
+    request: Request,
+    file: UploadFile = File(...),
+    owner_id: str = Depends(current_owner_id),
+):
+    """Scan a picked file that is not yet a receipt (upload modal).
+
+    Nothing is stored — no Mongo doc, no AI history entry.
+    """
+    content_type = file.content_type or "application/octet-stream"
+    data = await file.read()
+    if content_type == "application/pdf":
+        from app.routers.google_drive import _render_pdf_first_page
+        from fastapi.concurrency import run_in_threadpool
+
+        data = await run_in_threadpool(_render_pdf_first_page, data)
+        content_type = "image/png"
+    try:
+        result = await llm.scan_receipt_image(
+            file.filename or "receipt", content_type, data
+        )
+    except Exception:
+        logger.exception("Unstored receipt scan failed")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not scan this receipt.",
+        )
+    return {
+        "receiptName": result.get("receiptName"),
+        "receiptAmount": result.get("receiptAmount"),
+        "description": result.get("description"),
+    }

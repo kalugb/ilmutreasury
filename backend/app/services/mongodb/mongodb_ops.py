@@ -114,6 +114,24 @@ class MongoService:
             self.collection(collection).update_one, query, update
         )
 
+    async def upsert_preserving(
+        self, collection: str, match: dict, set_fields: dict, insert_defaults: dict
+    ) -> tuple[int, str | None]:
+        """Upsert where `set_fields` refresh every write and
+        `insert_defaults` apply only on first insert, so manual fields
+        survive re-syncs. Returns (matched_count, upserted_id).
+        """
+        result: UpdateResult = await self._run(
+            self.collection(collection).update_one,
+            match,
+            {"$set": set_fields, "$setOnInsert": insert_defaults},
+            True,
+        )
+        upserted_id = (
+            str(result.upserted_id) if result.upserted_id else None
+        )
+        return result.matched_count, upserted_id
+
     async def delete(self, collection: str, query: dict) -> DeleteResult:
         return await self._run(self.collection(collection).delete_many, query)
 

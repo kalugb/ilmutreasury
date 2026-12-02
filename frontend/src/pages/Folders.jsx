@@ -1,12 +1,33 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { PageHeader, Panel, EmptyState, Pill, toolbarControl, input } from '../components/ui.jsx'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { PageHeader, Panel, EmptyState, toolbarControl } from '../components/ui.jsx'
 import { button } from '../components/button.js'
 import Modal, { ConfirmModal } from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
-import ZoomableImage from '../components/ZoomableImage.jsx'
+import ReceiptsToolbar from '../components/ReceiptsToolbar.jsx'
+import ReceiptEditor from '../components/ReceiptEditor.jsx'
+import AddReceiptModal from '../components/AddReceiptModal.jsx'
+import SetAmountsModal from '../components/SetAmountsModal.jsx'
+import GroupNameModal from '../components/GroupNameModal.jsx'
+import GroupNotice from '../components/GroupNotice.jsx'
+import DuplicateReview from '../components/DuplicateReview.jsx'
+import SyncStatusPill from '../components/SyncStatusPill.jsx'
+import { OrganizationRequiredEmptyState } from '../components/OrganizationContext.jsx'
 import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
+import { useGoogleIntegration } from '../hooks/useGoogleIntegration.js'
 import { useToast } from '../context/ToastContext.jsx'
-import * as receiptsApi from '../api/receipts.js'
+import { useSyncStatus } from '../context/syncStatus.js'
+import { useBulkScan } from '../context/BulkScanContext.jsx'
+import {
+	receiptsAPI,
+	fetchReceipts,
+	toReceipt,
+	isExcluded,
+	isUnset,
+	receiptAmountText,
+	compareReceipts,
+	groupKey,
+	groupReceipts,
+} from '../api/receipts.js'
 import * as teamsApi from '../api/teams.js'
 import { formatMoney } from '../utils/format.js'
 
@@ -15,8 +36,8 @@ const FILTER_KEYS = {
 	dateOrder: 'receipts:dateOrder',
 	reimbursed: 'receipts:reimbursed',
 	groupView: 'receipts:groupView',
-	showFilters: 'receipts:showFilters',
 	team: 'receipts:team',
+	showFilters: 'receipts:showFilters',
 }
 
 const stored = (key, fallback) => {
@@ -24,119 +45,316 @@ const stored = (key, fallback) => {
 	return value === null ? fallback : value
 }
 
-export default function Folders() {
+const replaceIn = (list, receipt) => list.map((r) => (r.id === receipt.id ? receipt : r))
+
+// "Receipts management" page (doc 06 §4.2): team-scoped grid, filters,
+// sync, AI scan, duplicates and groups.
+
+export default function Folders({ goTo }) {
 	const selected = useSelectedOrganization()
 	const toast = useToast()
+	const { status: syncStatus, teamId: syncTeamId, completedAt, startSync } = useSyncStatus()
+	const bulk = useBulkScan()
+	const drive = useGoogleIntegration()
 
 	const [teams, setTeams] = useState([])
+	const [teamIndex, setTeamIndex] = useState(() => stored('team', ''))
 	const [receipts, setReceipts] = useState(null)
-	const [teamFilter, setTeamFilter] = useState(() => stored('team', 'all'))
+	const [refreshing, setRefreshing] = useState(false)
+
+	const [filters, setFilters] = useState({
+		source: stored('source', 'all'),
+		dateOrder: stored('dateOrder', 'desc'),
+		reimbursed: stored('reimbursed', 'all'),
+		search: '',
+		duplicates: 'all',
+		group: 'all',
+	})
 	const [groupView, setGroupView] = useState(() => stored('groupView', 'grouped') === 'grouped')
 	const [showFilters, setShowFilters] = useState(() => stored('showFilters', 'true') === 'true')
-	const [state, setState] = useState({
-		search: '',
-		group: 'all',
-		source: stored('source', 'all'),
-		reimbursed: stored('reimbursed', 'all'),
-		duplicates: 'all',
-		sort: 'newest',
-	})
-	const [selecting, setSelecting] = useState(false)
-	const [selectedIds, setSelectedIds] = useState(new Set())
-	const [previewIndex, setPreviewIndex] = useState(null)
-	const [adding, setAdding] = useState(false)
-	const [grouping, setGrouping] = useState(false)
-	const [settingAmounts, setSettingAmounts] = useState(false)
-	const [confirmDelete, setConfirmDelete] = useState(false)
 
-	const load = useCallback(async () => {
+	const [preview, setPreview] = useState(null) // index into previewList
+	const [, setPreviewGroup] = useState(null) // tracked only to reset on team change
+	const [addOpen, setAddOpen] = useState(false)
+	const [amountsOpen, setAmountsOpen] = useState(false)
+	const [selecting, setSelecting] = useState(false)
+	const [selectMode, setSelectMode] = useState('delete') // 'delete' | 'group'
+	const [selectedIds, setSelectedIds] = useState(new Set())
+	const [groupDialog, setGroupDialog] = useState(false)
+	const [deleteTargets, setDeleteTargets] = useState(null)
+	const [deleting, setDeleting] = useState(false)
+
+	const team = teams[teamIndex] ?? null
+
+	// --- loading ---------------------------------------------------------
+
+	const loadTeams = useCallback(async () => {
 		if (!selected) return
-		try {
-			const [receiptList, teamList] = await Promise.all([
-				receiptsApi.listReceipts(selected.id).catch(() => []),
-				teamsApi.getTeams(selected.id).catch(() => []),
-			])
-			setReceipts(receiptList)
-			setTeams(teamList)
-		} catch {
-			setReceipts([])
-			setTeams([])
-		}
+		const list = await teamsApi.getTeams(selected.id).catch(() => [])
+		setTeams(list)
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [selected?.id])
 
-	useEffect(() => {
-		// eslint-disable-next-line react-hooks/set-state-in-effect
-		load()
-	}, [load])
-
-	useEffect(() => {
-		localStorage.setItem(FILTER_KEYS.groupView, groupView ? 'grouped' : 'one-by-one')
-		localStorage.setItem(FILTER_KEYS.showFilters, String(showFilters))
-		localStorage.setItem(FILTER_KEYS.team, teamFilter)
-		localStorage.setItem(FILTER_KEYS.source, state.source)
-		localStorage.setItem(FILTER_KEYS.reimbursed, state.reimbursed)
-		localStorage.setItem(FILTER_KEYS.dateOrder, state.sort)
-	}, [groupView, showFilters, teamFilter, state.source, state.reimbursed, state.sort])
-
-	const teamName = (id) => teams.find((team) => team.id === id)?.name ?? 'Unknown team'
-
-	const activeTeam = teamFilter === 'all' ? null : teams.find((team) => team.id === teamFilter)
-
-	const teamReceipts = useMemo(
-		() => (receipts ?? []).filter((receipt) => teamFilter === 'all' || receipt.teamId === teamFilter),
-		[receipts, teamFilter],
+	const loadReceipts = useCallback(
+		async (teamId, refresh = false) => {
+			if (!teamId) {
+				setReceipts([])
+				return
+			}
+			try {
+				const list = await fetchReceipts(teamId, refresh)
+				setReceipts(list)
+			} catch {
+				setReceipts([])
+			}
+		},
+		[],
 	)
 
-	const visible = useMemo(() => {
-		let list = teamReceipts
-		if (state.search) {
-			const query = state.search.toLowerCase()
+	useEffect(() => {
+		// eslint-disable-next-line react-hooks/set-state-in-effect
+		loadTeams()
+	}, [loadTeams])
+
+	// Restore the stored team when the team list lands (if still present).
+	useEffect(() => {
+		/* eslint-disable react-hooks/set-state-in-effect */
+		setTeamIndex((prev) => {
+			if (prev !== '' && teams.some((t) => t.id === prev)) return prev
+			return teams.length > 0 ? 0 : ''
+		})
+		/* eslint-enable react-hooks/set-state-in-effect */
+	}, [teams])
+
+	// On team change: fetch receipts, reset selection/modals/preview.
+	useEffect(() => {
+		/* eslint-disable react-hooks/set-state-in-effect */
+		setPreview(null)
+		setPreviewGroup(null)
+		setSelecting(false)
+		setSelectedIds(new Set())
+		setGroupDialog(false)
+		setAmountsOpen(false)
+		/* eslint-enable react-hooks/set-state-in-effect */
+		loadReceipts(team?.id)
+	}, [team?.id, loadReceipts])
+
+	// Persist filters.
+	useEffect(() => {
+		localStorage.setItem(FILTER_KEYS.groupView, groupView ? 'grouped' : 'flat')
+		localStorage.setItem(FILTER_KEYS.showFilters, String(showFilters))
+		if (team?.id) localStorage.setItem(FILTER_KEYS.team, team.id)
+		localStorage.setItem(FILTER_KEYS.source, filters.source)
+		localStorage.setItem(FILTER_KEYS.reimbursed, filters.reimbursed)
+		localStorage.setItem(FILTER_KEYS.dateOrder, filters.dateOrder)
+	}, [groupView, showFilters, team?.id, filters.source, filters.reimbursed, filters.dateOrder])
+
+	// Refetch when a sync for the viewed team completes (or fails — a
+	// sync may have partially upserted). Keyed ONLY on completedAt so
+	// the pill resetting status to idle right after done cannot cancel
+	// the refetch.
+	const handledSyncRef = useRef(completedAt)
+	useEffect(() => {
+		if (handledSyncRef.current === completedAt) return
+		handledSyncRef.current = completedAt
+		if (syncTeamId && team && syncTeamId === team.id) {
+			// eslint-disable-next-line react-hooks/set-state-in-effect
+			loadReceipts(team.id)
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [completedAt, syncTeamId, team?.id, loadReceipts])
+
+	// Bulk AI run: live-replace updated receipts, one refetch at the end.
+	const handledBulkRef = useRef(bulk.completed)
+	useEffect(() => {
+		if (handledBulkRef.current === bulk.completed) return
+		handledBulkRef.current = bulk.completed
+		if (team?.id) {
+			// eslint-disable-next-line react-hooks/set-state-in-effect
+			loadReceipts(team.id)
+		}
+	}, [bulk.completed, team?.id, loadReceipts])
+
+	const applyBulkUpdate = useCallback((update) => {
+		setReceipts((prev) => (prev ? replaceIn(prev, update.receipt) : prev))
+	}, [])
+
+	useEffect(() => {
+		// eslint-disable-next-line react-hooks/set-state-in-effect
+		if (bulk.lastUpdate) applyBulkUpdate(bulk.lastUpdate)
+	}, [bulk.lastUpdate, applyBulkUpdate])
+
+	// --- derived ---------------------------------------------------------
+
+	const allReceipts = useMemo(() => receipts ?? [], [receipts])
+
+	const filtered = useMemo(() => {
+		let list = allReceipts
+		if (filters.source !== 'all') list = list.filter((r) => r.source === filters.source)
+		if (filters.reimbursed !== 'all') {
+			list = list.filter((r) => (filters.reimbursed === 'reimbursed' ? r.reimbursed : !r.reimbursed))
+		}
+		if (filters.duplicates !== 'all') {
+			list = list.filter((r) => (r.duplicate?.status ?? 'none') === filters.duplicates)
+		}
+		if (filters.group === 'none') list = list.filter((r) => !r.groupName)
+		else if (filters.group !== 'all') {
+			const chosen = filters.group
+			list = list.filter((r) => groupKey(r) === chosen)
+		}
+		if (filters.search) {
+			const query = filters.search.toLowerCase()
 			list = list.filter(
-				(receipt) =>
-					receipt.filename.toLowerCase().includes(query) ||
-					(receipt.label ?? '').toLowerCase().includes(query),
+				(r) =>
+					r.filename.toLowerCase().includes(query) ||
+					(r.label ?? '').toLowerCase().includes(query),
 			)
 		}
-		if (state.group !== 'all') {
-			list = list.filter((receipt) =>
-				state.group === 'grouped' ? receipt.groupId : !receipt.groupId,
-			)
+		return list.slice().sort(compareReceipts(filters.dateOrder))
+	}, [allReceipts, filters])
+
+	const groupOptions = useMemo(() => {
+		const names = new Map()
+		for (const r of allReceipts) {
+			if (r.groupName) names.set(r.groupName, { key: groupKey(r), name: r.groupName })
 		}
-		if (state.source !== 'all') list = list.filter((receipt) => receipt.source === state.source)
-		if (state.reimbursed !== 'all') {
-			list = list.filter((receipt) => (state.reimbursed === 'yes' ? receipt.reimbursed : !receipt.reimbursed))
+		return [...names.values()]
+	}, [allReceipts])
+
+	const duplicateCounts = useMemo(() => {
+		const counts = { pending: 0, confirmed: 0, dismissed: 0 }
+		for (const r of allReceipts) {
+			const s = r.duplicate?.status
+			if (s && s in counts) counts[s] += 1
 		}
-		if (state.duplicates !== 'all') {
-			list = list.filter((receipt) => receipt.duplicateStatus === state.duplicates)
+		return counts
+	}, [allReceipts])
+
+	// Budget summary (doc 06 §4.2 step 3): used excludes confirmed
+	// duplicates; remaining is unclamped.
+	const used = allReceipts
+		.filter((r) => !isExcluded(r))
+		.reduce((sum, r) => sum + (r.amount ?? 0), 0)
+	const budget = team?.budget ?? 0
+	const remaining = budget - used
+	const hasBudget = budget > 0
+	const budgetAlert = hasBudget && (remaining / budget) * 100 < 10
+
+	const unsetCount = allReceipts.filter(isUnset).length
+	const localCount = allReceipts.filter((r) => r.source === 'manual').length
+
+	const selectableIds = useMemo(() => {
+		if (!selecting) return []
+		if (selectMode === 'delete') return filtered.filter((r) => r.source === 'manual').map((r) => r.id)
+		return filtered.map((r) => r.id)
+	}, [selecting, selectMode, filtered])
+
+	const showDriveBanner =
+		!drive.loading &&
+		!drive.connected &&
+		allReceipts.some((r) => r.source === 'google') &&
+		drive.accountEmail !== null || (!drive.loading && !drive.connected && allReceipts.some((r) => r.source === 'google'))
+
+	// --- handlers --------------------------------------------------------
+
+	const onFilter = (key, value) => setFilters((prev) => ({ ...prev, [key]: value }))
+
+	const clearFilters = () =>
+		setFilters((prev) => ({ ...prev, search: '', group: 'all', source: 'all', reimbursed: 'all', duplicates: 'all' }))
+
+	const handleRefresh = async () => {
+		if (!team) return
+		setRefreshing(true)
+		try {
+			await loadReceipts(team.id, true)
+			toast.show('Receipts refreshed.')
+		} catch {
+			toast.showError('Refresh failed.')
+		} finally {
+			setRefreshing(false)
 		}
-		return list.slice().sort((a, b) =>
-			state.sort === 'newest' ? b.date.localeCompare(a.date) : a.date.localeCompare(b.date),
+	}
+
+	const handleSync = () => {
+		if (!team) return
+		startSync(team.id)
+	}
+
+	const handleSaveReceipt = async (fileId, patch) => {
+		const updated = await receiptsAPI.updateReceipt(team.id, fileId, patch, {
+			ownerId: selected?.ownerId,
+		})
+		const mapped = toReceipt(updated)
+		setReceipts((prev) => replaceIn(prev, mapped))
+		setPreviewList((prev) => replaceIn(prev, mapped))
+		toast.show('Receipt details saved.')
+	}
+
+	const handleScanReceipt = () =>
+		receiptsAPI.scan(team.id, currentPreviewReceipt?.id, {
+			ownerId: selected?.ownerId,
+		})
+
+	const handleReviewDuplicate = async (status) => {
+		const updated = await receiptsAPI.reviewDuplicate(team.id, currentPreviewReceipt.id, status)
+		const mapped = toReceipt(updated)
+		setReceipts((prev) => replaceIn(prev, mapped))
+		setPreviewList((prev) => replaceIn(prev, mapped))
+		toast.show(
+			status === 'confirmed'
+				? 'Marked as a duplicate. It no longer counts in totals.'
+				: status === 'dismissed'
+					? 'Marked as not a duplicate.'
+					: 'Decision cleared.',
 		)
-	}, [teamReceipts, state])
+	}
 
-	const pendingReview = visible.filter((receipt) => receipt.duplicateStatus === 'pending')
+	const handleUploadReceipt = async (formData) => {
+		const created = await receiptsAPI.upload(team.id, formData)
+		const mapped = toReceipt(created)
+		setReceipts((prev) => [mapped, ...(prev ?? [])])
+		toast.show('Receipt uploaded.')
+	}
 
-	// Budget summary for the selected team (doc 7.5).
-	const spent = teamReceipts
-		.filter((receipt) => receipt.duplicateStatus !== 'confirmed')
-		.reduce((sum, receipt) => sum + (receipt.amount ?? 0), 0)
-	const budget = activeTeam?.budget ?? 0
-	const remaining = budget - spent
-	const budgetTight = activeTeam && (remaining < 0 || (budget > 0 && remaining / budget < 0.1))
+	const openDeleteConfirm = () => {
+		const targets = allReceipts.filter((r) => selectedIds.has(r.id))
+		setDeleteTargets(targets)
+	}
 
-	const grouped = useMemo(() => {
-		if (!groupView) return null
-		const groups = new Map()
-		for (const receipt of visible) {
-			const key = receipt.groupId ?? receipt.id
-			if (!groups.has(key)) groups.set(key, { key, name: null, receipts: [] })
-			const bucket = groups.get(key)
-			bucket.receipts.push(receipt)
-			if (receipt.groupId) bucket.name = bucket.name ?? receipt.groupName
+	const handleDelete = async () => {
+		const targets = deleteTargets ?? []
+		setDeleting(true)
+		try {
+			await receiptsAPI.remove(
+				team.id,
+				targets.map((r) => r.id),
+				targets.some((r) => r.reimbursement),
+			)
+			setReceipts((prev) => prev.filter((r) => !selectedIds.has(r.id)))
+			setDeleteTargets(null)
+			exitSelection()
+			setPreview(null)
+			toast.show(`Deleted ${targets.length} receipt${targets.length === 1 ? '' : 's'}.`)
+		} catch (err) {
+			const detail = err?.response?.data?.detail
+			if (err?.response?.status === 409) {
+				toast.showError(typeof detail === 'string' ? detail : 'Linked to reimbursement records. Confirm to delete anyway.')
+				setDeleteTargets(null)
+				await loadReceipts(team.id)
+				exitSelection()
+			} else {
+				toast.showError(typeof detail === 'string' ? detail : 'Could not delete the receipts.')
+			}
+		} finally {
+			setDeleting(false)
 		}
-		return [...groups.values()]
-	}, [visible, groupView])
+	}
+
+	const exitSelection = () => {
+		setSelecting(false)
+		setSelectMode('delete')
+		setSelectedIds(new Set())
+	}
 
 	const toggleSelect = (id) => {
 		setSelectedIds((prev) => {
@@ -147,459 +365,474 @@ export default function Folders() {
 		})
 	}
 
-	const selectableIds = visible.filter((receipt) => receipt.reimbursed !== true).map((receipt) => receipt.id)
-
-	const clearFilters = () =>
-		setState({ search: '', group: 'all', source: 'all', reimbursed: 'all', duplicates: 'all', sort: 'newest' })
-
-	const deleteSelected = async () => {
+	const handleCreateGroup = async (name) => {
+		setGroupDialog(false)
+		const ids = [...selectedIds]
+		if (ids.length === 0) return
 		try {
-			await receiptsApi.deleteReceipts([...selectedIds])
-			setConfirmDelete(false)
-			setSelecting(false)
-			setSelectedIds(new Set())
-			await load()
-			toast.show(`Deleted ${selectedIds.size} receipts.`)
+			await receiptsAPI.group(team.id, ids, name)
+			await loadReceipts(team.id)
+			toast.show('Receipts grouped.')
 		} catch {
-			toast.showError('Could not delete the receipts.')
+			toast.showError('Could not create the group.')
 		}
 	}
 
-	const simulateSync = async () => {
-		toast.show('Syncing Google Drive…')
-		await load()
-		toast.show('Drive sync finished.')
-	}
-
-	const fillAllWithAI = async () => {
+	const handleFillAll = async (unsetNow) => {
 		toast.show('AI is filling missing amounts…')
-		await load()
+		await bulk.start(team.id, unsetNow, { ownerId: selected?.ownerId, orgId: selected?.id })
 		toast.show('AI filled what it could. Review each receipt.')
 	}
 
-	const receiptsNeedingAmount = (receipts ?? []).filter((receipt) => receipt.amount == null)
+	const handleAmountsSave = async (receipt, patch) => {
+		await receiptsAPI.updateReceipt(team.id, receipt.id, patch, { ownerId: selected?.ownerId })
+	}
+
+	// Preview list: the opened group's members, else all filtered.
+	const [previewList, setPreviewList] = useState([])
+	const currentPreviewReceipt = preview != null ? previewList[preview] : null
+
+	const openPreview = (receipt, group = null) => {
+		setPreviewGroup(group)
+		if (group) {
+			setPreviewList(group.receipts.slice().sort(compareReceipts(filters.dateOrder)))
+			setPreview(Math.max(0, group.receipts.indexOf(receipt)))
+		} else {
+			setPreviewList(filtered)
+			setPreview(filtered.indexOf(receipt))
+		}
+	}
+
+	// Keep the preview in sync as the underlying list changes (edits,
+	// sync refetch, bulk updates).
+	useEffect(() => {
+		if (preview == null) return
+		setPreviewList((prevList) => {
+			const current = prevList[preview]
+			if (!current) return prevList
+			const refreshed = allReceipts.find((r) => r.id === current.id)
+			return refreshed ? replaceIn(prevList, refreshed) : prevList
+		})
+	}, [allReceipts, preview])
+
+	// --- render ----------------------------------------------------------
+
+	if (!selected) {
+		return (
+			<>
+				<SyncStatusPill />
+				<OrganizationRequiredEmptyState onGoToOrganization={() => goTo?.('organization')} />
+			</>
+		)
+	}
+
+	if (teams.length === 0 && receipts === null) {
+		return (
+			<>
+				<SyncStatusPill />
+				<p className="py-10 text-center text-xs text-muted">Loading…</p>
+			</>
+		)
+	}
 
 	return (
 		<>
+			<SyncStatusPill />
 			<PageHeader
 				eyebrow="Finance / Receipts management"
 				title="Receipts"
 				subtitle="Every receipt synced from Drive or uploaded here. AI can read amounts, you approve every save."
 				action={
 					<select
-						value={teamFilter}
-						onChange={(event) => {
-							setTeamFilter(event.target.value)
-							setSelectedIds(new Set())
-						}}
+						value={teamIndex}
+						onChange={(event) => setTeamIndex(Number(event.target.value))}
 						aria-label="Filter by team"
 						className={`${toolbarControl} h-10.5 min-w-44`}
 					>
-						<option value="all">All teams</option>
-						{teams.map((team) => (
-							<option key={team.id} value={team.id}>{team.name}</option>
+						{teams.length === 0 && <option value="">No teams yet</option>}
+						{teams.map((t, index) => (
+							<option key={t.id} value={index}>
+								{t.name}
+							</option>
 						))}
 					</select>
 				}
 			/>
 
-			{activeTeam && (
-				<div
-					className={`mb-4 flex flex-wrap items-center justify-between gap-4 rounded-[14px] border p-5.5 max-[560px]:p-4 ${
-						budgetTight ? 'border-red-200 bg-red-50 text-red-900' : 'border-line bg-white text-ink'
-					}`}
-				>
-					<div>
-						<p className={`text-[10px] font-bold tracking-[0.06em] uppercase ${budgetTight ? 'text-red-700' : 'text-muted'}`}>
-							{activeTeam.name} · Budget summary
-						</p>
-						<p className="font-display mt-1.5 text-[24px] font-bold tracking-tighter">{formatMoney(spent)}</p>
-					</div>
-					<div className="text-right">
-						<p className={`text-[10px] font-bold tracking-[0.06em] uppercase ${budgetTight ? 'text-red-700' : 'text-muted'}`}>
-							Remaining budget
-						</p>
-						<p className="font-display mt-1.5 text-[20px] font-bold">
-							{remaining < 0 ? '-' : ''}{formatMoney(Math.abs(remaining)).replace('RM', 'RM')}
-						</p>
-					</div>
-					{budgetTight && (
-						<p className="flex w-full items-center gap-1.5 text-xs font-bold">
-							<Icon name="insight" size={15} />
-							{remaining < 0
-								? `Over budget by ${formatMoney(Math.abs(remaining))}.`
-								: `Less than 10% of the budget left (${formatMoney(remaining)}).`}
-						</p>
+			{teams.length === 0 ? (
+				<EmptyState
+					icon="folder"
+					title="Create a team to manage receipts"
+					hint="Receipts belong to a team. Create your first team, then sync Drive or upload files."
+					className="rounded-[14px] border border-dashed border-line"
+				/>
+			) : !team ? null : (
+				<>
+					{hasBudget && (
+						<div
+							className={`mb-4 flex flex-wrap items-center justify-between gap-4 rounded-[14px] border p-5.5 max-[560px]:p-4 ${
+								budgetAlert ? 'border-red-200 bg-red-50 text-red-900' : 'border-line bg-white text-ink'
+							}`}
+						>
+							<div>
+								<p className={`text-[10px] font-bold tracking-[0.06em] uppercase ${budgetAlert ? 'text-red-700' : 'text-muted'}`}>
+									{team.name} · Budget summary
+								</p>
+								<p className="font-display mt-1.5 text-[24px] font-bold tracking-tighter">{formatMoney(used)}</p>
+							</div>
+							<div className="text-right">
+								<p className={`text-[10px] font-bold tracking-[0.06em] uppercase ${budgetAlert ? 'text-red-700' : 'text-muted'}`}>
+									Remaining budget
+								</p>
+								<p className="font-display mt-1.5 text-[20px] font-bold">{formatMoney(remaining)}</p>
+							</div>
+							{budgetAlert && (
+								<p className="flex w-full items-center gap-1.5 text-xs font-bold">
+									<Icon name="insight" size={15} />
+									{remaining < 0
+										? `Over budget by ${formatMoney(-remaining)}: spending is above this team's ${formatMoney(budget)} budget.`
+										: 'Less than 10% of this team\'s budget remains.'}
+								</p>
+							)}
+						</div>
 					)}
-				</div>
+
+					{showDriveBanner && (
+						<div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-line bg-white px-5 py-4">
+							<p className="text-[13px] font-bold text-ink">
+								{`Google Drive is disconnected${drive.accountEmail ? ` (was ${drive.accountEmail})` : ''}. Your Drive receipts and their details are kept, but previews, AI scan and sync won't work until you reconnect.`}
+							</p>
+							<button type="button" className={button.outline} onClick={() => goTo?.('settings')}>
+								Reconnect in Settings
+							</button>
+						</div>
+					)}
+
+					<Panel className="mb-4">
+						<ReceiptsToolbar
+							count={filtered.length}
+							filters={filters}
+							onFilter={onFilter}
+							onClear={clearFilters}
+							duplicateCounts={duplicateCounts}
+							groupOptions={groupOptions}
+							groupView={groupView}
+							onGroupView={setGroupView}
+							selectableCount={selectableIds.length}
+							allSelected={selectableIds.length > 0 && selectableIds.every((id) => selectedIds.has(id))}
+							onSelectAll={() => setSelectedIds(new Set(selectableIds))}
+							selecting={selecting}
+							selectMode={selectMode}
+							selectedCount={selectedIds.size}
+							deleting={deleting}
+							refreshing={refreshing}
+							syncing={syncStatus === 'syncing' && syncTeamId === team.id}
+							canSync={Boolean(team.googleDriveFolderId)}
+							unsetCount={unsetCount}
+							localCount={localCount}
+							onRefresh={handleRefresh}
+							onSync={handleSync}
+							onFillMissing={() => setAmountsOpen(true)}
+							onSelect={() => {
+								setSelecting(true)
+								setSelectMode('delete')
+								setSelectedIds(new Set())
+							}}
+							onGroupSelect={() => setGroupDialog(true)}
+							onDelete={openDeleteConfirm}
+							onGroup={() => {
+								if (selectedIds.size > 0) {
+									setGroupDialog(true)
+								} else {
+									setSelecting(true)
+									setSelectMode('group')
+									setSelectedIds(new Set())
+								}
+							}}
+							onCancelSelect={exitSelection}
+							onAdd={() => setAddOpen(true)}
+							showFilters={showFilters}
+							onToggleFilters={() => setShowFilters((value) => !value)}
+						/>
+					</Panel>
+
+					{receipts === null ? (
+						<p className="py-10 text-center text-xs text-muted">Loading receipts…</p>
+					) : filters.source === 'google' && !team.googleDriveFolderId ? (
+						<EmptyState
+							icon="folder"
+							title="Google Drive not connected"
+							hint="Set this team's Drive folder in Team Management, then sync."
+							action={
+								<button
+									type="button"
+									className={button.primary}
+									onClick={() => {
+										sessionStorage.setItem('autoEditTeamId', team.id)
+										goTo?.('teams')
+									}}
+								>
+									Set up folder ID
+								</button>
+							}
+							className="rounded-[14px] border border-dashed border-line"
+						/>
+					) : filtered.length === 0 ? (
+						<EmptyState
+							icon="folder"
+							title={allReceipts.length === 0 ? 'No receipts yet' : 'No matching receipts'}
+							hint={
+								allReceipts.length === 0
+									? 'Sync Google Drive or add a receipt to get started.'
+									: 'The filters removed everything. Clear them to see the receipts again.'
+							}
+							className="rounded-[14px] border border-dashed border-line"
+						/>
+					) : (
+						<div className="grid grid-cols-2 gap-4 min-[700px]:grid-cols-3 min-[1050px]:grid-cols-5">
+							{groupView && !selecting
+								? groupReceipts(filtered).map((bucket) => (
+										<GroupTile key={bucket.key} bucket={bucket} onOpen={(receipt) => openPreview(receipt, bucket)} />
+									))
+								: filtered.map((receipt) => (
+										<ReceiptTile
+											key={receipt.id}
+											receipt={receipt}
+											selecting={selecting}
+											selected={selectedIds.has(receipt.id)}
+											selectable={selectMode === 'group' || receipt.source === 'manual'}
+											onToggle={() => toggleSelect(receipt.id)}
+											onOpen={() => openPreview(receipt)}
+										/>
+									))}
+						</div>
+					)}
+				</>
 			)}
 
-			<Panel className="mb-4">
-				<div className="flex flex-wrap items-center gap-3">
-					<div className="flex items-center gap-2.5">
-						<p className="text-[13px] font-bold text-ink">Team receipts</p>
-						<Count>{visible.length}</Count>
-						<div className="inline-flex gap-1 rounded-lg border border-line bg-white p-1">
-							<SegmentButton active={groupView} onClick={() => setGroupView(true)}>Grouped</SegmentButton>
-							<SegmentButton active={!groupView} onClick={() => setGroupView(false)}>One by one</SegmentButton>
-						</div>
-						<button
-							type="button"
-							className="text-xs font-bold text-blue"
-							onClick={() => setShowFilters((value) => !value)}
-						>
-							{showFilters ? 'Hide filters' : 'Show filters'}
-						</button>
-					</div>
-
-					<div className="ml-auto flex flex-wrap items-center gap-2">
-						{!selecting ? (
+			{preview != null && currentPreviewReceipt && (
+				<Modal
+					open
+					onClose={() => {
+						setPreview(null)
+						setPreviewGroup(null)
+					}}
+					title={currentPreviewReceipt.label || currentPreviewReceipt.filename}
+					subtitle={`RECEIPT PREVIEW · ${(preview ?? 0) + 1} / ${previewList.length}`}
+					size="2xl"
+				>
+					<ReceiptEditor
+						key={currentPreviewReceipt.id}
+						receipt={currentPreviewReceipt}
+						onSave={(patch) => handleSaveReceipt(currentPreviewReceipt.id, patch)}
+						onScan={() => handleScanReceipt()}
+						notice={
 							<>
-								<button type="button" className={button.outline} onClick={load} title="Reload receipts from the server">
-									<Icon name="sync" size={15} />
-									Refresh
-								</button>
-								<button type="button" className={button.secondary} onClick={simulateSync} title="Pull new receipts from the team's Drive folder">
-									<Icon name="sync" size={15} />
-									Sync Google Drive
-								</button>
-								<button
-									type="button"
-									className={button.warning}
-									disabled={receiptsNeedingAmount.length === 0}
-									title={receiptsNeedingAmount.length === 0 ? 'Every receipt has an amount' : 'Fill missing amounts one by one'}
-									onClick={() => setSettingAmounts(true)}
-								>
-									Set missing amounts ({receiptsNeedingAmount.length})
-								</button>
-								<button
-									type="button"
-									className={button.outline}
-									disabled={groupView}
-									title={groupView ? 'Switch to one-by-one to group receipts' : 'Combine selected receipts into a group'}
-									onClick={() => setGrouping(true)}
-								>
-									Group receipts
-								</button>
+								<GroupNotice receipt={currentPreviewReceipt} />
+								<DuplicateReview
+									duplicate={currentPreviewReceipt.duplicate}
+									onReview={handleReviewDuplicate}
+								/>
+							</>
+						}
+						actions={
+							currentPreviewReceipt.source === 'manual' ? (
 								<button
 									type="button"
 									className={button.dangerSoft}
 									onClick={() => {
-										setSelecting(true)
-										setSelectedIds(new Set())
+										setDeleteTargets([currentPreviewReceipt])
 									}}
 								>
-									Select for deletion
+									Delete receipt
 								</button>
-								<button type="button" className={button.primary} onClick={() => setAdding(true)}>
-									<Icon name="plus" size={15} />
-									Add receipt
-								</button>
-							</>
-						) : (
-							<>
-								<button type="button" className={button.quiet} onClick={() => setSelectedIds(new Set(selectableIds))}>
-									Select all ({selectableIds.length})
-								</button>
-								<button type="button" className={button.quiet} onClick={() => setSelectedIds(new Set())}>
-									Clear selection
-								</button>
-								<button type="button" className={button.danger} disabled={selectedIds.size === 0} onClick={() => setConfirmDelete(true)}>
-									Delete ({selectedIds.size})
-								</button>
-								<button
-									type="button"
-									className={button.primary}
-									disabled={selectedIds.size === 0 || groupView}
-									title={groupView ? 'Switch to one-by-one to group receipts' : undefined}
-									onClick={() => setGrouping(true)}
-								>
-									Group ({selectedIds.size})
-								</button>
-								<button
-									type="button"
-									className={button.outline}
-									onClick={() => {
-										setSelecting(false)
-										setSelectedIds(new Set())
-									}}
-								>
-									Cancel
-								</button>
-							</>
+							) : null
+						}
+					>
+						{preview > 0 && (
+							<button
+								type="button"
+								aria-label="Previous receipt"
+								onClick={() => setPreview((p) => Math.max(0, (p ?? 0) - 1))}
+								className="absolute top-1/2 left-3 z-20 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink shadow-md transition-transform duration-200 ease-out hover:-translate-y-[calc(50%+1px)]"
+							>
+								<Icon name="chevron" size={15} className="rotate-180" />
+							</button>
 						)}
-					</div>
-				</div>
-
-				{showFilters && (
-					<div className="mt-4 grid grid-cols-[1.5fr_repeat(5,minmax(0,1fr))auto] gap-3 border-t border-line pt-4 max-[900px]:grid-cols-2">
-						<input
-							type="search"
-							value={state.search}
-							onChange={(event) => setState((prev) => ({ ...prev, search: event.target.value }))}
-							placeholder="Search receipts…"
-							aria-label="Search receipts"
-							className={`${toolbarControl} w-full`}
-						/>
-						<Select label="Group" value={state.group} onChange={(value) => setState((prev) => ({ ...prev, group: value }))}>
-							<option value="all">All receipts</option>
-							<option value="grouped">In groups</option>
-							<option value="ungrouped">Not grouped</option>
-						</Select>
-						<Select label="Source" value={state.source} onChange={(value) => setState((prev) => ({ ...prev, source: value }))}>
-							<option value="all">All sources</option>
-							<option value="drive">Google Drive</option>
-							<option value="upload">Uploaded</option>
-						</Select>
-						<Select label="Reimbursement" value={state.reimbursed} onChange={(value) => setState((prev) => ({ ...prev, reimbursed: value }))}>
-							<option value="all">Any status</option>
-							<option value="yes">Reimbursed</option>
-							<option value="no">Not reimbursed</option>
-						</Select>
-						<Select label="Duplicates" value={state.duplicates} onChange={(value) => setState((prev) => ({ ...prev, duplicates: value }))}>
-							<option value="all">All</option>
-							<option value="pending">Pending review</option>
-							<option value="confirmed">Confirmed</option>
-						</Select>
-						<Select label="Sort by" value={state.sort} onChange={(value) => setState((prev) => ({ ...prev, sort: value }))}>
-							<optgroup label="Sort by time">
-								<option value="newest">Newest first</option>
-								<option value="oldest">Oldest first</option>
-							</optgroup>
-						</Select>
-						<button type="button" className={`${button.outline} h-9 min-h-9 px-2.5 text-[12px]`} onClick={clearFilters}>
-							Clear filters
-						</button>
-					</div>
-				)}
-			</Panel>
-
-			{pendingReview.length > 0 && (
-				<div className="mb-4 flex items-center justify-between gap-4 rounded-lg border border-line bg-brown-soft px-4 py-3">
-					<p className="text-[13px] font-bold text-brown">
-						{pendingReview.length} receipt{pendingReview.length === 1 ? '' : 's'} need duplicate review.
-					</p>
-					<button type="button" className="text-xs font-bold text-brown-dark underline underline-offset-2" onClick={() => setPreviewIndex(visible.indexOf(pendingReview[0]))}>
-						Review them
-					</button>
-				</div>
+						{preview < previewList.length - 1 && (
+							<button
+								type="button"
+								aria-label="Next receipt"
+								onClick={() => setPreview((p) => (p ?? 0) + 1)}
+								className="absolute top-1/2 right-3 z-20 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink shadow-md"
+							>
+								<Icon name="chevron" size={15} />
+							</button>
+						)}
+					</ReceiptEditor>
+				</Modal>
 			)}
 
-			{receipts === null ? (
-				<p className="py-10 text-center text-xs text-muted">Loading receipts…</p>
-			) : visible.length === 0 ? (
-				<EmptyState
-					icon="folder"
-					title={teamReceipts.length === 0 ? 'No receipts yet' : 'No matching receipts'}
-					hint={teamReceipts.length === 0 ? 'Sync Google Drive or add a receipt to get started.' : 'The filters removed everything. Clear them to see the receipts again.'}
-					className="rounded-[14px] border border-dashed border-line"
-				/>
-			) : (
-				<div className="grid grid-cols-2 gap-4 min-[700px]:grid-cols-3 min-[1050px]:grid-cols-5">
-					{grouped
-						? grouped.map((bucket) => (
-								<GroupTile
-									key={bucket.key}
-									bucket={bucket}
-									teamName={teamName}
-									onOpen={() => setPreviewIndex(visible.indexOf(bucket.receipts[0]))}
-								/>
-							))
-						: visible.map((receipt, index) => (
-								<ReceiptTile
-									key={receipt.id}
-									receipt={receipt}
-									teamName={teamName(receipt.teamId)}
-									selecting={selecting}
-									selected={selectedIds.has(receipt.id)}
-									selectable={!receipt.reimbursed}
-									onToggle={() => toggleSelect(receipt.id)}
-									onOpen={() => setPreviewIndex(index)}
-								/>
-							))}
-				</div>
-			)}
-
-			<ReceiptPreview
-				receipts={visible}
-				index={previewIndex}
-				onIndex={(next) => setPreviewIndex(next)}
-				onClose={() => setPreviewIndex(null)}
-				teams={teams}
-				onSaved={load}
-			/>
-
-			{adding && (
+			{addOpen && team && (
 				<AddReceiptModal
-					orgId={selected?.id}
-					teams={teams}
-					defaultTeamId={teamFilter === 'all' ? '' : teamFilter}
-					onClose={() => setAdding(false)}
-					onAdded={async () => {
-						setAdding(false)
-						await load()
-						toast.show('Receipt uploaded.')
-					}}
+					open
+					onClose={() => setAddOpen(false)}
+					onUpload={handleUploadReceipt}
+					scanContext={{ ownerId: selected.ownerId, orgId: selected.id, teamId: team.id }}
 				/>
 			)}
 
-			{settingAmounts && (
+			{amountsOpen && team && (
 				<SetAmountsModal
-					receipts={receiptsNeedingAmount}
-					onClose={() => setSettingAmounts(false)}
-					onSaved={load}
-					onFillAll={fillAllWithAI}
+					open
+					allReceipts={allReceipts}
+					onClose={() => setAmountsOpen(false)}
+					onSave={handleAmountsSave}
+					onFillAll={handleFillAll}
 				/>
 			)}
 
-			{grouping && (
+			{groupDialog && (
 				<GroupNameModal
 					selectedCount={selectedIds.size}
-					onClose={() => setGrouping(false)}
-					onConfirm={async (name) => {
-						setGrouping(false)
-						const ids = selectedIds.size > 0 ? [...selectedIds] : []
-						if (ids.length > 0) {
-							await receiptsApi.createGroup(selected.id, { name, teamId: teamFilter === 'all' ? null : teamFilter, receiptIds: ids })
-							await load()
-							toast.show('Receipts grouped.')
-						}
-					}}
+					onClose={() => setGroupDialog(false)}
+					onConfirm={handleCreateGroup}
 				/>
 			)}
 
 			<ConfirmModal
-				open={confirmDelete}
-				onClose={() => setConfirmDelete(false)}
-				onConfirm={deleteSelected}
-				title={`Delete ${selectedIds.size} receipts`}
+				open={deleteTargets !== null && deleteTargets.length > 0}
+				onClose={() => setDeleteTargets(null)}
+				onConfirm={handleDelete}
+				title={`Delete ${deleteTargets?.length ?? 0} receipt${deleteTargets?.length === 1 ? '' : 's'}`}
 				confirmLabel="Delete permanently"
 				confirmVariant="danger"
+				busy={deleting}
 			>
-				<p className="text-[13px] leading-[1.55] text-muted">
-					This cannot be undone. The receipts and their scan history are removed.
-				</p>
+				<p className="text-[13px] leading-[1.55] text-muted">This cannot be undone. The receipts and their scan history are removed.</p>
 				<ul className="mt-3 grid max-h-48 gap-1.5 overflow-y-auto rounded-lg border border-line p-3 text-xs">
-					{visible
-						.filter((receipt) => selectedIds.has(receipt.id))
-						.map((receipt) => (
-							<li key={receipt.id} className="flex items-center justify-between gap-3">
-								<span className="truncate text-muted">{receipt.filename}</span>
-								<span className="font-bold text-ink">
-									{receipt.amount == null ? 'Amount not set' : formatMoney(receipt.amount)}
-								</span>
-							</li>
-						))}
+					{(deleteTargets ?? []).map((receipt) => (
+						<li key={receipt.id} className="flex items-center justify-between gap-3">
+							<span className="truncate text-muted">{receipt.filename}</span>
+							<span className="font-bold text-ink">{receiptAmountText(receipt)}</span>
+						</li>
+					))}
 				</ul>
-				{visible.some((receipt) => selectedIds.has(receipt.id) && receipt.reimbursed) && (
-					<p className="mt-3 flex items-center gap-1.5 text-xs font-bold text-red-600">
-						<Icon name="insight" size={14} />
-						Some of these are tracked by reimbursement records.
-					</p>
+				{(deleteTargets ?? []).some((r) => r.reimbursement) && (
+					<div className="mt-3 rounded-lg border border-red-200 bg-red-50 p-3">
+						{(deleteTargets ?? [])
+							.filter((r) => r.reimbursement)
+							.map((r) => (
+								<p key={r.id} className="text-xs font-bold text-red-700">
+									{`“${r.label || r.filename}” is in record “${r.reimbursement.name}” and is marked ${
+										r.reimbursement.status === 'Reimbursed' ? 'Reimbursed' : '(not reimbursed yet)'
+									}.`}
+								</p>
+							))}
+						<p className="mt-1 text-xs text-red-700">
+							The records keep their entries but will show a warning that the receipt no longer exists.
+						</p>
+					</div>
 				)}
 			</ConfirmModal>
 		</>
 	)
 }
 
-function Count({ children }) {
-	return (
-		<span className="rounded-[20px] bg-blue-soft px-2.25 py-1.5 text-[11px] font-bold text-blue">{children}</span>
-	)
-}
+// --- tiles ----------------------------------------------------------------
 
-function SegmentButton({ active, children, ...props }) {
-	return (
-		<button
-			type="button"
-			aria-pressed={active}
-			className={`min-h-8 rounded-md px-2.5 text-xs font-bold transition-colors duration-200 ease-out ${active ? 'bg-blue text-white' : 'text-muted hover:bg-blue-soft hover:text-blue'}`}
-			{...props}
-		>
-			{children}
-		</button>
-	)
-}
-
-function Select({ label, value, onChange, children }) {
-	return (
-		<label className="grid gap-1.5 text-[11px] font-bold text-ink">
-			{label}
-			<select value={value} onChange={(event) => onChange(event.target.value)} className={`${toolbarControl} w-full`}>
-				{children}
-			</select>
-		</label>
-	)
-}
-
-// Placeholder image for mocked receipts — receipts carry filenames,
-// not real images, in the mock layer.
-function ReceiptImage({ className = '' }) {
-	return (
-		<div className={`flex items-center justify-center bg-paper text-muted ${className}`} aria-hidden="true">
-			<Icon name="receipt" size={34} className="opacity-40" />
-		</div>
-	)
-}
-
-function ReceiptTile({ receipt, teamName, selecting, selected, selectable, onToggle, onOpen }) {
+function ReceiptTile({ receipt, selecting, selected, selectable, onToggle, onOpen }) {
+	const [imageFailed, setImageFailed] = useState(false)
 	return (
 		<button
 			type="button"
 			aria-pressed={selecting ? selected : undefined}
 			onClick={() => (selecting && selectable ? onToggle() : onOpen())}
-			className={`group relative flex flex-col overflow-hidden rounded-[14px] border bg-white text-left shadow-sm transition-[transform,box-shadow,border-color] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md ${selected ? 'border-blue ring-[3px] ring-blue-ring' : 'border-line hover:border-blue'} ${receipt.duplicateStatus === 'confirmed' ? 'opacity-50' : ''} ${selecting && !selectable ? 'opacity-40' : ''}`}
+			className={`group relative flex flex-col overflow-hidden rounded-[14px] border bg-white text-left shadow-sm transition-[transform,box-shadow,border-color] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md ${
+				selected ? 'border-blue ring-[3px] ring-blue-ring' : 'border-line hover:border-blue'
+			} ${isExcluded(receipt) ? 'opacity-50' : ''} ${selecting && !selectable ? 'opacity-40' : ''}`}
 		>
 			<div className="relative">
-				<ReceiptImage className="aspect-[1.15] w-full" />
-				{receipt.reimbursed ? (
-					<span className="absolute top-2 left-2 rounded-full bg-green-soft px-2 py-0.5 text-[10px] font-bold text-green">Reimbursed</span>
-				) : (
-					<span className="absolute top-2 left-2 rounded-full bg-brown-soft px-2 py-0.5 text-[10px] font-bold text-brown">Not reimbursed</span>
-				)}
-				{selecting && (
-					<span className={`absolute top-2 right-2 flex size-6 items-center justify-center rounded-md border-2 ${selected ? 'border-blue bg-blue text-white' : 'border-white bg-[rgb(28_35_36/70%)] text-transparent'}`}>
-						<Icon name="check" size={12} />
+				<div className="flex aspect-[1.15] w-full items-center justify-center bg-paper text-muted">
+					{!imageFailed && (
+						<img
+							src={receipt.thumbnail}
+							alt=""
+							loading="lazy"
+							onError={() => setImageFailed(true)}
+							className="h-full w-full object-cover"
+						/>
+					)}
+					{imageFailed && <Icon name="receipt" size={34} className="opacity-40" />}
+				</div>
+				{receipt.reimbursement && (
+					<span
+						className={`absolute top-2 left-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+							receipt.reimbursed ? 'bg-green-soft text-green' : 'bg-brown-soft text-brown'
+						}`}
+					>
+						{receipt.reimbursed ? 'Reimbursed' : 'Pending'}
 					</span>
 				)}
-				{receipt.duplicateStatus === 'pending' && (
-					<span className="absolute right-2 bottom-2 rounded-full bg-brown-soft px-2 py-0.5 text-[10px] font-bold text-brown">Duplicate?</span>
+				{receipt.duplicate && receipt.duplicate.status !== 'dismissed' && (
+					<span
+						className={`absolute right-2 bottom-2 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+							isExcluded(receipt) ? 'bg-red-600 text-white' : 'bg-brown-soft text-brown'
+						}`}
+					>
+						{isExcluded(receipt) ? 'Duplicate (excluded)' : 'Duplicate? Review'}
+					</span>
 				)}
-				{receipt.duplicateStatus === 'confirmed' && (
-					<span className="absolute right-2 bottom-2 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold text-white">Duplicate</span>
+				{selecting && receipt.source === 'google' && (
+					<span className="absolute bottom-2 left-2 rounded-full bg-[rgb(28_35_36/70%)] px-2 py-0.5 text-[10px] font-bold text-white">
+						Drive
+					</span>
 				)}
-				{receipt.source === 'drive' && (
-					<span className="absolute bottom-2 left-2 rounded-full bg-[rgb(28_35_36/70%)] px-2 py-0.5 text-[10px] font-bold text-white">Drive</span>
+				{selecting && (
+					<span
+						className={`absolute top-2 right-2 flex size-6 items-center justify-center rounded-md border-2 ${
+							selected ? 'border-blue bg-blue text-white' : 'border-white bg-[rgb(28_35_36/70%)] text-transparent'
+						}`}
+					>
+						<Icon name="check" size={12} />
+					</span>
 				)}
 			</div>
 			<div className="p-3">
 				<p className="truncate text-[13px] font-bold text-ink">{receipt.filename}</p>
 				<p className="mt-0.5 truncate text-[11px] text-muted">
-					{receipt.date} · {receipt.amount == null ? <span className="text-brown">Amount not set</span> : formatMoney(receipt.amount)}
+					{receipt.date} · {receiptAmountText(receipt)}
 				</p>
-				<p className="mt-1.5 flex items-center gap-1 truncate text-[11px] font-bold text-blue">
-					<Icon name="folder" size={12} />
-					{teamName}
-				</p>
+				{receipt.groupName && (
+					<p className="mt-1.5 flex items-center gap-1 truncate text-[11px] font-bold text-blue">
+						<Icon name="folder" size={12} />
+						{receipt.groupName}
+					</p>
+				)}
 			</div>
 		</button>
 	)
 }
 
-function GroupTile({ bucket, teamName, onOpen }) {
-	const total = bucket.receipts.reduce((sum, receipt) => sum + (receipt.amount ?? 0), 0)
-	const notSet = bucket.receipts.filter((receipt) => receipt.amount == null).length
+function GroupTile({ bucket, onOpen }) {
+	const total = bucket.receipts.reduce((sum, r) => sum + (r.amount ?? 0), 0)
+	const notSet = bucket.receipts.filter((r) => isUnset(r)).length
 	const isGroup = bucket.receipts.length > 1
 	return (
 		<button
 			type="button"
-			onClick={onOpen}
+			onClick={() => onOpen(bucket.receipts[0])}
 			className="group relative flex flex-col overflow-hidden rounded-[14px] border border-line bg-white text-left shadow-sm transition-[transform,box-shadow,border-color] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-blue"
 		>
 			<div className="relative aspect-[1.15]">
 				<div className="absolute inset-0 translate-x-2 rounded-[14px] border border-line bg-paper" />
 				<div className="absolute inset-0 translate-x-1 rounded-[14px] border border-line bg-white" />
-				<ReceiptImage className="absolute inset-0 w-full rounded-[14px]" />
+				<img
+					src={bucket.receipts[0].thumbnail}
+					alt=""
+					loading="lazy"
+					className="absolute inset-0 h-full w-full rounded-[14px] object-cover"
+				/>
 				{isGroup && (
 					<span className="absolute top-2 right-2 rounded-full bg-blue px-2 py-0.5 text-[10px] font-bold text-white">
 						{bucket.receipts.length} receipts
@@ -609,487 +842,13 @@ function GroupTile({ bucket, teamName, onOpen }) {
 			<div className="p-3">
 				<p className="flex items-center gap-1 truncate text-[13px] font-bold text-blue">
 					<Icon name="folder" size={13} />
-					{isGroup ? bucket.receipts[0].groupName ?? 'Group' : bucket.receipts[0].label || 'Single receipt'}
+					{isGroup ? bucket.name ?? 'Group' : bucket.receipts[0].label || bucket.receipts[0].filename}
 				</p>
 				<p className="mt-0.5 truncate text-[11px] text-muted">
-					{formatMoney(total)}{notSet > 0 && ` · ${notSet} not set`}
+					{formatMoney(total)}
+					{notSet > 0 && ` · ${notSet} not set`}
 				</p>
-				<p className="mt-1.5 truncate text-[11px] text-muted">{teamName(bucket.receipts[0].teamId)}</p>
 			</div>
 		</button>
-	)
-}
-
-function ReceiptPreview({ receipts, index, onIndex, onClose, teams, onSaved }) {
-	const receipt = index != null ? receipts[index] : null
-
-	if (!receipt) return null
-
-	return (
-		<ReceiptPreviewForm
-			key={receipt.id}
-			receipt={receipt}
-			receipts={receipts}
-			index={index}
-			onIndex={onIndex}
-			onClose={onClose}
-			teams={teams}
-			onSaved={onSaved}
-		/>
-	)
-}
-
-function ReceiptPreviewForm({ receipt, receipts, index, onIndex, onClose, teams, onSaved }) {
-	const [form, setForm] = useState({
-		date: receipt.date,
-		amount: receipt.amount == null ? '' : String(receipt.amount),
-		label: receipt.label ?? '',
-		notes: receipt.notes ?? '',
-	})
-	const [busy, setBusy] = useState(false)
-	const [scanning, setScanning] = useState(false)
-	const [aiNotice, setAiNotice] = useState('')
-	const [error, setError] = useState('')
-	const [confirmDelete, setConfirmDelete] = useState(false)
-
-	const teamName = teams.find((team) => team.id === receipt.teamId)?.name ?? 'Unknown team'
-	const duplicate = receipts.find(
-		(other) => other.id !== receipt.id && other.filename === receipt.filename,
-	)
-
-	const scan = async () => {
-		setScanning(true)
-		try {
-			const result = await receiptsApi.scanReceipt(receipt.id)
-			setForm((prev) => ({
-				date: result.date ?? prev.date,
-				amount: result.amount != null && prev.amount === '' ? String(result.amount) : prev.amount,
-				label: prev.label === '' ? result.label : prev.label,
-				notes: prev.notes === '' ? result.notes : prev.notes,
-			}))
-			setAiNotice(`AI filled ${result.fieldsFilled} field${result.fieldsFilled === 1 ? '' : 's'}. Review, then save.`)
-		} catch {
-			setError('The scan failed. Try again or type the amount yourself.')
-		} finally {
-			setScanning(false)
-		}
-	}
-
-	const save = async (event) => {
-		event.preventDefault()
-		setBusy(true)
-		try {
-			await receiptsApi.updateReceipt(receipt.id, {
-				date: form.date,
-				amount: form.amount === '' ? null : Number(form.amount),
-				label: form.label,
-				notes: form.notes,
-			})
-			await onSaved()
-			toastSaved()
-		} catch {
-			setError('Could not save the receipt.')
-		} finally {
-			setBusy(false)
-		}
-	}
-
-	const toastSaved = () => {
-		// toast context isn't threaded into the preview; onSaved reloads
-		// and the parent shows updates. Keep a light local success line.
-		setAiNotice('Receipt saved.')
-	}
-
-	const reviewDuplicate = async (decision) => {
-		await receiptsApi.reviewDuplicate(receipt.id, { otherId: duplicate.id, decision })
-		await onSaved()
-	}
-
-	return (
-		<Modal open onClose={onClose} size="2xl" title={receipt.filename} subtitle={`RECEIPT PREVIEW · ${index + 1} / ${receipts.length}`} busy={busy}>
-			<div className="grid gap-6 min-[760px]:grid-cols-[1.3fr_1fr]">
-				<div className="relative">
-					<ZoomableImage src={`/mock/receipts/${receipt.filename}`} alt={receipt.filename} heightClass="h-[52vh]" />
-					{index > 0 && (
-						<button
-							type="button"
-							aria-label="Previous receipt"
-							onClick={() => onIndex(index - 1)}
-							className="absolute top-1/2 left-3 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink shadow-md transition-transform duration-200 ease-out hover:-translate-y-[calc(50%+1px)]"
-						>
-							<Icon name="chevron" size={15} className="rotate-180" />
-						</button>
-					)}
-					{index < receipts.length - 1 && (
-						<button
-							type="button"
-							aria-label="Next receipt"
-							onClick={() => onIndex(index + 1)}
-							className="absolute top-1/2 right-3 flex size-9 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink shadow-md"
-						>
-							<Icon name="chevron" size={15} />
-						</button>
-					)}
-				</div>
-
-				<div className="grid content-start gap-4">
-					<div className="flex items-center justify-between gap-3 text-xs text-muted">
-						<span>{receipt.date}</span>
-						<span className="truncate">{receipt.filename}</span>
-						<span className="font-bold text-ink">{teamName}</span>
-					</div>
-
-					<div className={`flex items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 ${receipt.reimbursed ? 'bg-green-soft text-green' : 'bg-paper text-muted'}`}>
-						<span className="text-xs font-bold">{receipt.reimbursed ? 'Reimbursed' : 'Not reimbursed'}</span>
-						{receipt.reimbursed && <span className="text-[11px]">Amount is locked while a reimbursement record references it.</span>}
-					</div>
-
-					{receipt.groupId && (
-						<div className="rounded-lg bg-blue-soft px-3.5 py-2.5 text-xs font-bold text-blue">
-							This receipt belongs to a group.
-						</div>
-					)}
-
-					{duplicate && receipt.duplicateStatus === 'pending' && (
-						<div className="rounded-lg border border-line bg-brown-soft p-4">
-							<p className="text-[13px] font-bold text-brown">Possible duplicate of {duplicate.filename}</p>
-							<div className="mt-3 flex gap-2">
-								<button type="button" className={button.secondary} onClick={() => reviewDuplicate('dismissed')}>Not a duplicate</button>
-								<button type="button" className={button.warning} onClick={() => reviewDuplicate('confirmed')}>It is a duplicate</button>
-							</div>
-						</div>
-					)}
-
-					<form onSubmit={save} className="grid gap-4">
-						<p className="text-[10px] font-bold tracking-[0.06em] uppercase text-muted">Edit details</p>
-						<button type="button" className={button.secondary} onClick={scan} disabled={scanning || receipt.reimbursed}>
-							{scanning ? <Icon name="spinner" size={15} className="animate-spin" /> : <Icon name="spark" size={15} />}
-							{scanning ? 'Scanning…' : 'Scan with AI'}
-						</button>
-						<label className="grid gap-1.75 text-xs font-bold text-ink">
-							Date
-							<input type="date" value={form.date} onChange={(event) => setForm((prev) => ({ ...prev, date: event.target.value }))} className={input} />
-						</label>
-						<label className="grid gap-1.75 text-xs font-bold text-ink">
-							Amount
-							<div className="relative">
-								<span className="absolute top-1/2 left-3 -translate-y-1/2 text-[13px] font-bold text-muted">RM</span>
-								<input
-									type="number"
-									step="0.01"
-									min="0"
-									value={form.amount}
-									onChange={(event) => setForm((prev) => ({ ...prev, amount: event.target.value }))}
-									className={`${input} pl-9`}
-									disabled={receipt.reimbursed}
-								/>
-							</div>
-						</label>
-						<label className="grid gap-1.75 text-xs font-bold text-ink">
-							Label
-							<input value={form.label} onChange={(event) => setForm((prev) => ({ ...prev, label: event.target.value }))} className={input} />
-						</label>
-						<label className="grid gap-1.75 text-xs font-bold text-ink">
-							Notes
-							<textarea value={form.notes} onChange={(event) => setForm((prev) => ({ ...prev, notes: event.target.value }))} className="min-h-24 rounded-lg border border-line bg-white px-3 py-2 text-[13px] font-normal text-ink outline-none transition-[border-color,box-shadow] focus:border-blue focus:shadow-[0_0_0_3px_var(--color-blue-ring)]" />
-						</label>
-
-						{aiNotice && <p className="text-xs text-brown">{aiNotice}</p>}
-						{error && <p role="alert" className="text-xs font-bold text-red-600">{error}</p>}
-
-						<div className="flex flex-wrap items-center justify-end gap-3">
-							{receipt.source === 'upload' && (
-								<button type="button" className={button.dangerSoft} onClick={() => setConfirmDelete(true)}>Delete receipt</button>
-							)}
-							<button type="submit" className={button.primary} disabled={busy}>
-								{busy && <Icon name="spinner" size={16} className="animate-spin" />}
-								{busy ? 'Saving…' : 'Save details'}
-							</button>
-						</div>
-					</form>
-				</div>
-			</div>
-
-			<ConfirmModal
-				open={confirmDelete}
-				onClose={() => setConfirmDelete(false)}
-				onConfirm={async () => {
-					await receiptsApi.deleteReceipts([receipt.id])
-					await onSaved()
-					setConfirmDelete(false)
-					onClose()
-				}}
-				title="Delete receipt"
-				confirmLabel="Delete permanently"
-				confirmVariant="danger"
-			>
-				<p className="text-[13px] leading-[1.55] text-muted">
-					“{receipt.filename}” and its scan history are removed. This cannot be undone.
-				</p>
-			</ConfirmModal>
-		</Modal>
-	)
-}
-
-function AddReceiptModal({ orgId, teams, defaultTeamId, onClose, onAdded }) {
-	const [file, setFile] = useState(null)
-	const [form, setForm] = useState({ name: '', amount: '', description: '', teamId: defaultTeamId })
-	const [error, setError] = useState('')
-	const [busy, setBusy] = useState(false)
-	const [scanning, setScanning] = useState(false)
-	const [duplicateWarning, setDuplicateWarning] = useState(false)
-
-	const onFile = (event) => {
-		const picked = event.target.files?.[0] ?? null
-		setFile(picked)
-		setForm((prev) => ({ ...prev, name: picked ? picked.name : prev.name }))
-		setDuplicateWarning(false)
-	}
-
-	const scan = async () => {
-		if (!file) return
-		setScanning(true)
-		try {
-			const result = await receiptsApi.scanReceipt('preview')
-			setForm((prev) => ({
-				...prev,
-				amount: prev.amount === '' ? String(result.amount ?? '') : prev.amount,
-				description: prev.description === '' ? (result.label ?? '') : prev.description,
-			}))
-		} finally {
-			setScanning(false)
-		}
-	}
-
-	const submit = async (event) => {
-		event.preventDefault()
-		if (!file) {
-			setError('Choose a file first.')
-			return
-		}
-		if (!form.teamId) {
-			setError('Pick a team for the receipt.')
-			return
-		}
-		setBusy(true)
-		try {
-			await receiptsApi.addReceipt(orgId, {
-				filename: file.name,
-				date: new Date().toISOString().slice(0, 10),
-				amount: form.amount === '' ? null : Number(form.amount),
-				label: form.description,
-				notes: '',
-				teamId: form.teamId,
-			})
-			onAdded()
-		} catch (err) {
-			const detail = err.response?.data?.detail ?? 'Could not upload the receipt.'
-			if (detail.includes('already exists')) setDuplicateWarning(true)
-			setError(detail)
-		} finally {
-			setBusy(false)
-		}
-	}
-
-	return (
-		<Modal open onClose={onClose} title="Add receipt" subtitle="Upload an image or PDF, optionally let AI read it, then save." size="lg" busy={busy}>
-			<div className="grid gap-6 min-[720px]:grid-cols-2">
-				<div className="grid content-start gap-4">
-					<input
-						type="file"
-						accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
-						onChange={onFile}
-						className="w-full text-xs file:inline-flex file:cursor-pointer file:rounded-[7px] file:border-0 file:bg-blue-soft file:px-3 file:py-2 file:text-[13px] file:font-bold file:text-blue"
-						aria-label="Choose a receipt file"
-					/>
-					<button type="button" className={button.secondary} onClick={scan} disabled={!file || scanning || duplicateWarning}>
-						{scanning ? <Icon name="spinner" size={15} className="animate-spin" /> : <Icon name="spark" size={15} />}
-						{scanning ? 'Scanning…' : 'Scan with AI'}
-					</button>
-					{file ? (
-						<ZoomableImage src={URL.createObjectURL(file)} alt={file.name} heightClass="h-[38vh]" />
-					) : (
-						<div className="flex h-[38vh] flex-col items-center justify-center rounded-[14px] border border-dashed border-line text-center">
-							<Icon name="receipt" size={32} className="text-muted opacity-40" />
-							<p className="mt-3 text-xs text-muted">Choose a file to preview it here.</p>
-						</div>
-					)}
-					{duplicateWarning && (
-						<div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-bold text-red-700" role="alert">
-							<Icon name="insight" size={14} />
-							A receipt with this filename already exists.
-						</div>
-					)}
-				</div>
-
-				<form onSubmit={submit} noValidate className="grid content-start gap-4">
-					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Name
-						<input value={form.name} onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))} className={input} />
-					</label>
-					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Team
-						<select value={form.teamId} onChange={(event) => setForm((prev) => ({ ...prev, teamId: event.target.value }))} className={input}>
-							<option value="">Pick a team…</option>
-							{teams.map((team) => (
-								<option key={team.id} value={team.id}>{team.name}</option>
-							))}
-						</select>
-					</label>
-					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Amount
-						<div className="relative">
-							<span className="absolute top-1/2 left-3 -translate-y-1/2 text-[13px] font-bold text-muted">RM</span>
-							<input type="number" min="0" step="0.01" value={form.amount} onChange={(event) => setForm((prev) => ({ ...prev, amount: event.target.value }))} className={`${input} pl-9`} placeholder="Leave empty if the AI should decide" />
-						</div>
-					</label>
-					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Description
-						<textarea value={form.description} onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))} className="min-h-24 rounded-lg border border-line bg-white px-3 py-2 text-[13px] font-normal text-ink outline-none transition-[border-color,box-shadow] focus:border-blue focus:shadow-[0_0_0_3px var(--color-blue-ring)]" />
-					</label>
-					{error && <p role="alert" className="text-xs font-bold text-red-600">{error}</p>}
-					<div className="flex justify-end gap-3">
-						<button type="button" className={button.outline} onClick={onClose} disabled={busy}>Cancel</button>
-						<button type="submit" className={button.primary} disabled={busy || duplicateWarning}>
-							{busy && <Icon name="spinner" size={16} className="animate-spin" />}
-							{busy ? 'Adding…' : 'Add receipt'}
-						</button>
-					</div>
-				</form>
-			</div>
-		</Modal>
-	)
-}
-
-function SetAmountsModal({ receipts, onClose, onSaved, onFillAll }) {
-	const [index, setIndex] = useState(0)
-	const [amount, setAmount] = useState('')
-	const [busy, setBusy] = useState(false)
-	const [aiRunning, setAiRunning] = useState(false)
-	const [aiConfirm, setAiConfirm] = useState(false)
-
-	const receipt = receipts[index]
-	const remaining = receipts.length - index
-
-	const saveNext = async () => {
-		setBusy(true)
-		try {
-			if (amount !== '' && receipt) {
-				await receiptsApi.updateReceipt(receipt.id, { amount: Number(amount) })
-				await onSaved()
-			}
-			if (index + 1 < receipts.length) {
-				setIndex(index + 1)
-				setAmount('')
-			} else {
-				onClose()
-			}
-		} finally {
-			setBusy(false)
-		}
-	}
-
-	return (
-		<Modal open onClose={onClose} title="Set missing amounts" subtitle={`${remaining} remaining · one receipt at a time`} size="2xl">
-			{!receipt ? (
-				<p className="py-8 text-center text-xs text-muted">Every receipt has an amount. Nothing to do.</p>
-			) : (
-				<div className="grid gap-6 min-[760px]:grid-cols-[1.3fr_1fr]">
-					<ZoomableImage src={`/mock/receipts/${receipt.filename}`} alt={receipt.filename} heightClass="h-[52vh]" />
-					<div className="grid content-start gap-4">
-						<p className="text-[13px] font-bold text-ink">{receipt.filename}</p>
-						<p className="text-xs text-muted">{receipt.date} · {receipt.label || 'No label'}</p>
-						<label className="grid gap-1.75 text-xs font-bold text-ink">
-							Amount
-							<div className="relative">
-								<span className="absolute top-1/2 left-3 -translate-y-1/2 text-[13px] font-bold text-muted">RM</span>
-								<input type="number" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} className={`${input} pl-9`} autoFocus />
-							</div>
-						</label>
-						{aiRunning ? (
-							<button type="button" className={button.dangerSoft} onClick={() => { setAiRunning(false) }}>
-								<Icon name="close" size={15} />
-								Cancel AI run
-							</button>
-						) : (
-							<button type="button" className={button.warning} onClick={() => setAiConfirm(true)}>
-								<Icon name="spark" size={15} />
-								Fill all with AI
-							</button>
-						)}
-						<div className="flex items-center justify-end gap-3">
-							<button type="button" className={button.quiet} onClick={() => (index + 1 < receipts.length ? (setIndex(index + 1), setAmount('')) : onClose())}>
-								Skip
-							</button>
-							<button type="button" className={button.primary} onClick={saveNext} disabled={busy}>
-								{busy && <Icon name="spinner" size={16} className="animate-spin" />}
-								Save & next
-							</button>
-						</div>
-					</div>
-				</div>
-			)}
-
-			<ConfirmModal
-				open={aiConfirm}
-				onClose={() => setAiConfirm(false)}
-				onConfirm={async () => {
-					setAiConfirm(false)
-					setAiRunning(true)
-					await onFillAll()
-					setAiRunning(false)
-					onClose()
-				}}
-				title="Fill all missing amounts with AI"
-				confirmLabel="Start AI run"
-				confirmVariant="danger"
-			>
-				<div className="rounded-lg border border-red-200 bg-red-50 p-4">
-					<p className="text-[13px] font-bold text-red-900">AI is not 100% accurate.</p>
-					<p className="mt-1 text-xs leading-[1.55] text-red-900">
-						It will read every receipt without an amount and save its best guess. You can still edit each one afterwards, but check them before reimbursing anyone.
-					</p>
-				</div>
-			</ConfirmModal>
-		</Modal>
-	)
-}
-
-function GroupNameModal({ selectedCount, onClose, onConfirm }) {
-	const [name, setName] = useState('')
-
-	return (
-		<Modal
-			open
-			onClose={onClose}
-			title="Group receipts"
-			subtitle={selectedCount > 0 ? `${selectedCount} receipts will share a label and budget line.` : 'Give the group a name.'}
-			size="sm"
-			footer={
-				<>
-					<button type="button" className={button.outline} onClick={onClose}>Cancel</button>
-					<button
-						type="button"
-						className={button.primary}
-						disabled={!name.trim()}
-						onClick={() => onConfirm(name.trim())}
-					>
-						Create group
-					</button>
-				</>
-			}
-		>
-			<form
-				onSubmit={(event) => {
-					event.preventDefault()
-					if (name.trim()) onConfirm(name.trim())
-				}}
-			>
-				<label className="grid gap-1.75 text-xs font-bold text-ink">
-					Group name
-					<input value={name} onChange={(event) => setName(event.target.value)} className={input} placeholder="e.g. Ad campaign — October" autoFocus />
-				</label>
-			</form>
-		</Modal>
 	)
 }

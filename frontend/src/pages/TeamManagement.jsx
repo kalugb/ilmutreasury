@@ -33,8 +33,8 @@ export default function TeamManagement() {
 				listReceipts(selected.id).then((receipts) => {
 					if (cancelled) return
 					const used = receipts
-						.filter((receipt) => receipt.departmentID === team.id && !receipt.duplicate?.excluded)
-						.reduce((sum, receipt) => sum + (Number(receipt.receiptAmount) || 0), 0)
+						.filter((receipt) => receipt.teamId === team.id && !receipt.duplicate?.excluded)
+						.reduce((sum, receipt) => sum + (Number(receipt.amount) || 0), 0)
 					setUsedByTeam((prev) => ({ ...prev, [team.id]: used }))
 				}).catch(() => {
 					if (!cancelled) setUsedByTeam((prev) => ({ ...prev, [team.id]: 0 }))
@@ -265,7 +265,7 @@ function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 		}
 		if (!created && initial?.googleDriveFolderId && form.folderId.trim() && form.folderId.trim() !== initial.googleDriveFolderId) {
 			if (!confirmAnyway) {
-				const count = await driveReceiptCount(initial.id)
+				const count = await driveReceiptCount(orgId, initial.id)
 				if (count === null || count > 0) {
 					setFolderWarning(true)
 					return
@@ -412,11 +412,11 @@ function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 	)
 }
 
-async function driveReceiptCount(teamId) {
+async function driveReceiptCount(orgId, teamId) {
 	try {
-		const receipts = await listReceipts(teamId)
+		const receipts = await listReceipts(orgId)
 		return receipts.filter(
-			(receipt) => receipt.departmentID === teamId && receipt.source !== 'local_upload'
+			(receipt) => receipt.teamId === teamId && receipt.source === 'google'
 		).length
 	} catch {
 		return null

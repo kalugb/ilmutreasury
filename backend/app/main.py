@@ -4,7 +4,16 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import agent, auth, google_connect, organization, teams, users
+from app.routers import (
+    agent,
+    auth,
+    google_connect,
+    google_drive,
+    organization,
+    teams,
+    users,
+)
+from app.services import duplicates
 from app.services.google import drive_tokens
 from app.services.mongodb.mongodb_ops import MongoService
 
@@ -28,6 +37,15 @@ async def lifespan(app: FastAPI):
             )
         except Exception:
             pass
+        # Best-effort duplicate-detection indexes (doc 06 §2.2).
+        try:
+            from fastapi.concurrency import run_in_threadpool
+
+            await run_in_threadpool(duplicates.ensure_indexes, mongo_service)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not create receipt indexes"
+            )
     app.state.mongo = mongo_service
     app.state.history_mongo = mongo_service.history_db
     yield
@@ -46,6 +64,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(agent.router)
+app.include_router(google_drive.router)
 app.include_router(organization.router)
 app.include_router(teams.router)
 app.include_router(users.router)
