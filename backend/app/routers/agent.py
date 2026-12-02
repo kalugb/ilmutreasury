@@ -7,11 +7,12 @@ import uuid
 from datetime import datetime, timezone
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.services import llm
+from app.services.ai import history as ai_history
 from app.services.llm import stream_chat_completion
 from app.services.users import current_owner_id
 
@@ -204,24 +205,52 @@ async def post_message(
 async def scan_receipt_file(
     request: Request,
     file: UploadFile = File(...),
+    org_id: str = Form("", alias="orgId"),
+    team_id: str = Form("", alias="teamId"),
     owner_id: str = Depends(current_owner_id),
 ):
     """Scan a picked file that is not yet a receipt (upload modal).
 
-    Nothing is stored — no Mongo doc, no AI history entry.
+    Nothing is stored — no Mongo doc — but the scan IS logged to
+    AIHistory (doc 16, trigger `upload_form`, no receipt attached).
     """
+    from app.routers.google_drive import _render_pdf_first_page
+    from fastapi.concurrency import run_in_threadpool
+
     content_type = file.content_type or "application/octet-stream"
     data = await file.read()
     if content_type == "application/pdf":
-        from app.routers.google_drive import _render_pdf_first_page
-        from fastapi.concurrency import run_in_threadpool
-
         data = await run_in_threadpool(_render_pdf_first_page, data)
         content_type = "image/png"
-    try:
-        result = await llm.scan_receipt_image(
-            file.filename or "receipt", content_type, data
+    meta: dict = {}
+
+    async def _scan(scan_meta: dict):
+        scan_meta["input"] = "image" if content_type.startswith("image/") else "pdf-page-image"
+        return await llm.scan_receipt_image(
+            file.filename or "receipt", content_type, data, scan_meta
         )
+
+    file_ref = {
+        "filename": file.filename or "receipt",
+        "mimeType": file.content_type or "application/octet-stream",
+        "size": len(data),
+    }
+    try:
+        result, history_id = await ai_history.run_logged(
+            request,
+            {
+                "owner_id": owner_id,
+                "org_id": org_id,
+                "team_id": team_id,
+                "trigger": "upload_form",
+                "run_id": None,
+            },
+            file_ref,
+            None,
+            _scan,
+        )
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Unstored receipt scan failed")
         raise HTTPException(
@@ -232,4 +261,5 @@ async def scan_receipt_file(
         "receiptName": result.get("receiptName"),
         "receiptAmount": result.get("receiptAmount"),
         "description": result.get("description"),
+        "historyId": history_id,
     }

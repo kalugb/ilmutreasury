@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers import (
     agent,
+    ai_history,
     auth,
     google_connect,
     google_drive,
@@ -46,6 +47,17 @@ async def lifespan(app: FastAPI):
             logging.getLogger(__name__).exception(
                 "Could not create receipt indexes"
             )
+        # Best-effort AI history indexes (doc 16 §2.3: 14-day TTL etc.).
+        try:
+            from app.services.ai import history as ai_history_service
+
+            await run_in_threadpool(
+                ai_history_service.ensure_indexes, mongo_service.history_db
+            )
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not create AI history indexes"
+            )
     app.state.mongo = mongo_service
     app.state.history_mongo = mongo_service.history_db
     yield
@@ -63,6 +75,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(ai_history.router)
 app.include_router(agent.router)
 app.include_router(google_drive.router)
 app.include_router(organization.router)

@@ -37,7 +37,8 @@ from app.routers.teams import (
     _parse_team_id,
     _verify_org_owner,
 )
-from app.services import ai_history, cache, llm
+from app.services.ai import history as ai_history
+from app.services import cache, llm
 from app.services.google import drive_tokens
 from app.services.supabase import supabase_ops
 from app.services.mongodb.mongodb_ops import MongoService
@@ -500,7 +501,14 @@ async def update_receipt(
         RECEIPTS_COLLECTION, {"_id": doc["_id"]}, {"$set": fields}
     )
     if history_id:
-        await ai_history.mark_applied(mongo, history_id)
+        await ai_history.mark_applied(
+            request,
+            history_id,
+            owner_id,
+            org_id,
+            receipt_key(doc),
+            {key: value for key, value in fields.items() if value is not None},
+        )
     cache.store.delete(_cache_key(team_oid))
     doc = await _find_receipt(mongo, team_oid, file_id)
     out = _to_out(team_id, doc)
@@ -796,20 +804,35 @@ async def scan_receipt(
             status_code=status.HTTP_502_BAD_GATEWAY, detail=CANNOT_FETCH_FILE
         )
 
-    async def _scan():
+    async def _scan(meta: dict):
+        meta["input"] = "image" if mime.startswith("image/") else "pdf-page-image"
         return await llm.scan_receipt_image(
             doc.get("receiptName") or file_id, mime, data, meta
         )
 
+    receipt_ref = {
+        "receiptId": receipt_key(doc),
+        "name": doc.get("receiptName") or "",
+        "source": "local_upload" if doc.get("createdFrom") == "local_upload" else "google",
+    }
+    file_ref = {
+        "filename": doc.get("receiptName") or file_id,
+        "mimeType": mime,
+        "size": len(data),
+    }
     try:
         result, history_id = await ai_history.run_logged(
-            mongo,
+            request,
+            {
+                "owner_id": owner_id,
+                "org_id": org_id,
+                "team_id": team_oid,
+                "trigger": trigger,
+                "run_id": run_id,
+            },
+            file_ref,
+            receipt_ref,
             _scan,
-            owner_id=owner_id,
-            org_id=org_id,
-            team_id=team_oid,
-            trigger=trigger,
-            action="receipt_scan",
         )
     except Exception:
         logger.exception("Receipt scan failed for %s", file_id)

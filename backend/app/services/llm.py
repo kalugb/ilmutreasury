@@ -75,6 +75,9 @@ async def scan_receipt_image(
     """
     if not GROQ_API_KEY:
         raise RuntimeError("LLM API key is not configured")
+    if meta is not None:
+        # Audit metadata (doc 16): which model answered.
+        meta["provider"] = "groq"
     encoded = base64.b64encode(data).decode("ascii")
     data_url = f"data:{mime};base64,{encoded}"
     payload = {
