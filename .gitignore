@@ -12,3 +12,4 @@ __pycache__/
 AGENTS.md
 .claude
 credentials_web.json
+.playwright-cli
