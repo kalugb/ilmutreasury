@@ -8,6 +8,7 @@ from app.routers import (
     agent,
     ai_history,
     auth,
+    cashin,
     google_connect,
     google_drive,
     organization,
@@ -87,6 +88,7 @@ app.include_router(ai_history.router)
 app.include_router(agent.router)
 app.include_router(google_drive.router)
 app.include_router(organization.router)
+app.include_router(cashin.router)
 app.include_router(reimbursement.router)
 app.include_router(teams.router)
 app.include_router(users.router)

@@ -83,3 +83,17 @@ async def delete_cashin_image(storage_path: str) -> bool:
     return await asyncio.get_running_loop().run_in_executor(
         None, _delete_sync, CASH_IN_BUCKET, storage_path
     )
+
+
+async def upload_cashin_image(
+    storage_path: str, data: bytes, content_type: str
+) -> None:
+    await asyncio.get_running_loop().run_in_executor(
+        None, _upload_sync, CASH_IN_BUCKET, storage_path, data, content_type
+    )
+
+
+async def download_cashin_image(storage_path: str) -> bytes:
+    return await asyncio.get_running_loop().run_in_executor(
+        None, _download_sync, CASH_IN_BUCKET, storage_path
+    )

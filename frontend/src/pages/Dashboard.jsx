@@ -5,7 +5,7 @@ import Icon from '../components/Icon.jsx'
 import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import * as teamsApi from '../api/teams.js'
 import * as receiptsApi from '../api/receipts.js'
-import * as cashflowApi from '../api/cashflow.js'
+import * as cashinApi from '../api/cashin.js'
 import { list as listReimbursements } from '../api/reimbursement.js'
 import { formatMoney } from '../utils/format.js'
 
@@ -26,7 +26,7 @@ export default function Dashboard({ goTo }) {
 			const [teams, receipts, cashIn, reimbursements] = await Promise.all([
 				teamsApi.getTeams(selected.id).catch(() => []),
 				receiptsApi.listReceipts(selected.id).catch(() => []),
-				cashflowApi.listCashIn(selected.id).catch(() => []),
+				cashinApi.list(selected.id).then((payload) => payload.records).catch(() => []),
 				listReimbursements(selected.id)
 					.then((payload) => payload.records)
 					.catch(() => []),
