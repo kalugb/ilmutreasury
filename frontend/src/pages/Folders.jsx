@@ -23,10 +23,12 @@ import {
 	toReceipt,
 	isExcluded,
 	isUnset,
+	needsDuplicateReview,
 	receiptAmountText,
 	compareReceipts,
 	groupKey,
 	groupReceipts,
+	memberCollator,
 } from '../api/receipts.js'
 import * as teamsApi from '../api/teams.js'
 import { formatMoney } from '../utils/format.js'
@@ -74,7 +76,11 @@ export default function Folders({ goTo }) {
 	const [showFilters, setShowFilters] = useState(() => stored('showFilters', 'true') === 'true')
 
 	const [preview, setPreview] = useState(null) // index into previewList
-	const [, setPreviewGroup] = useState(null) // tracked only to reset on team change
+	const [previewGroup, setPreviewGroup] = useState(null) // open group's key
+	const [renameGroup, setRenameGroup] = useState(null) // { ids, name } while renaming
+	const [groupBusy, setGroupBusy] = useState(false)
+	const [previewList, setPreviewList] = useState([])
+	const currentPreviewReceipt = preview != null ? previewList[preview] : null
 	const [addOpen, setAddOpen] = useState(false)
 	const [amountsOpen, setAmountsOpen] = useState(false)
 	const [selecting, setSelecting] = useState(false)
@@ -197,7 +203,7 @@ export default function Folders({ goTo }) {
 		if (filters.duplicates !== 'all') {
 			list = list.filter((r) => (r.duplicate?.status ?? 'none') === filters.duplicates)
 		}
-		if (filters.group === 'none') list = list.filter((r) => !r.groupName)
+		if (filters.group === 'none') list = list.filter((r) => !groupKey(r))
 		else if (filters.group !== 'all') {
 			const chosen = filters.group
 			list = list.filter((r) => groupKey(r) === chosen)
@@ -218,8 +224,28 @@ export default function Folders({ goTo }) {
 		for (const r of allReceipts) {
 			if (r.groupName) names.set(r.groupName, { key: groupKey(r), name: r.groupName })
 		}
-		return [...names.values()]
+		return [...names.values()].sort((a, b) => memberCollator.compare(a.name, b.name))
 	}, [allReceipts])
+
+	// A stored group filter whose group no longer exists falls back to
+	// 'all' (doc 07 §4.2).
+	useEffect(() => {
+		/* eslint-disable react-hooks/set-state-in-effect */
+		if (
+			filters.group !== 'all' &&
+			filters.group !== 'none' &&
+			!groupOptions.some((g) => g.key === filters.group)
+		) {
+			setFilters((prev) => ({ ...prev, group: 'all' }))
+		}
+		/* eslint-enable react-hooks/set-state-in-effect */
+	}, [filters.group, groupOptions])
+
+	// Members of the currently previewed receipt's group (whole team).
+	const previewGroupMembers = useMemo(() => {
+		if (!previewGroup || !currentPreviewReceipt?.groupName) return []
+		return allReceipts.filter((r) => groupKey(r) === previewGroup)
+	}, [previewGroup, currentPreviewReceipt, allReceipts])
 
 	const duplicateCounts = useMemo(() => {
 		const counts = { pending: 0, confirmed: 0, dismissed: 0 }
@@ -369,16 +395,67 @@ export default function Folders({ goTo }) {
 		})
 	}
 
+	// Apply a group (or ungroup when name is null) to ids and update
+	// local state from the response spelling (doc 07 §4.2).
+	const applyGroup = async (ids, name) => {
+		setGroupBusy(true)
+		try {
+			const res = await receiptsAPI.group(team.id, ids, name)
+			const groupName = res.groupName ?? null
+			const idSet = new Set(ids)
+			setReceipts((prev) =>
+				prev.map((r) =>
+					idSet.has(r.id) ? { ...r, groupName, groupSource: 'manual' } : r,
+				),
+			)
+			setPreviewList((prev) =>
+				prev.map((r) =>
+					idSet.has(r.id) ? { ...r, groupName, groupSource: 'manual' } : r,
+				),
+			)
+			return groupName
+		} finally {
+			setGroupBusy(false)
+		}
+	}
+
 	const handleCreateGroup = async (name) => {
-		setGroupDialog(false)
 		const ids = [...selectedIds]
 		if (ids.length === 0) return
 		try {
-			await receiptsAPI.group(team.id, ids, name)
-			await loadReceipts(team.id)
-			toast.show('Receipts grouped.')
-		} catch {
-			toast.showError('Could not create the group.')
+			const groupName = await applyGroup(ids, name)
+			setGroupDialog(false)
+			exitSelection()
+			setPreview(null)
+			setPreviewGroup(null)
+			toast.show(`Grouped as "${groupName}".`)
+		} catch (err) {
+			toast.showError(err?.response?.data?.detail || 'Could not create the group.')
+		}
+	}
+
+	// Group actions from the preview notice (doc 07 §4.2): the group
+	// paged through may no longer exist afterwards, so close preview.
+	const changeGroupFromPreview = async (ids, message) => {
+		try {
+			await applyGroup(ids, null)
+			setPreview(null)
+			setPreviewGroup(null)
+			toast.show(message)
+		} catch (err) {
+			toast.showError(err?.response?.data?.detail || 'Could not change the group.')
+		}
+	}
+
+	const handleRenameGroup = async (name) => {
+		const ids = renameGroup.ids
+		try {
+			const groupName = await applyGroup(ids, name)
+			setRenameGroup(null)
+			toast.show(`Grouped as "${groupName}".`)
+		} catch (err) {
+			toast.showError(err?.response?.data?.detail || 'Could not save the group.')
+			throw err
 		}
 	}
 
@@ -392,14 +469,12 @@ export default function Folders({ goTo }) {
 	}
 
 	// Preview list: the opened group's members, else all filtered.
-	const [previewList, setPreviewList] = useState([])
-	const currentPreviewReceipt = preview != null ? previewList[preview] : null
-
 	const openPreview = (receipt, group = null) => {
-		setPreviewGroup(group)
+		setPreviewGroup(group?.key ?? null)
 		if (group) {
-			setPreviewList(group.receipts.slice().sort(compareReceipts(filters.dateOrder)))
-			setPreview(Math.max(0, group.receipts.indexOf(receipt)))
+			const members = group.members.slice().sort(compareReceipts(filters.dateOrder))
+			setPreviewList(members)
+			setPreview(Math.max(0, members.indexOf(receipt)))
 		} else {
 			setPreviewList(filtered)
 			setPreview(filtered.indexOf(receipt))
@@ -409,6 +484,7 @@ export default function Folders({ goTo }) {
 	// Keep the preview in sync as the underlying list changes (edits,
 	// sync refetch, bulk updates).
 	useEffect(() => {
+		/* eslint-disable react-hooks/set-state-in-effect */
 		if (preview == null) return
 		setPreviewList((prevList) => {
 			const current = prevList[preview]
@@ -416,6 +492,7 @@ export default function Folders({ goTo }) {
 			const refreshed = allReceipts.find((r) => r.id === current.id)
 			return refreshed ? replaceIn(prevList, refreshed) : prevList
 		})
+		/* eslint-enable react-hooks/set-state-in-effect */
 	}, [allReceipts, preview])
 
 	// --- render ----------------------------------------------------------
@@ -544,13 +621,9 @@ export default function Folders({ goTo }) {
 							onGroupSelect={() => setGroupDialog(true)}
 							onDelete={openDeleteConfirm}
 							onGroup={() => {
-								if (selectedIds.size > 0) {
-									setGroupDialog(true)
-								} else {
-									setSelecting(true)
-									setSelectMode('group')
-									setSelectedIds(new Set())
-								}
+								setSelecting(true)
+								setSelectMode('group')
+								setSelectedIds(new Set())
 							}}
 							onCancelSelect={exitSelection}
 							onAdd={() => setAddOpen(true)}
@@ -594,9 +667,17 @@ export default function Folders({ goTo }) {
 					) : (
 						<div className="grid grid-cols-2 gap-4 min-[700px]:grid-cols-3 min-[1050px]:grid-cols-5">
 							{groupView && !selecting
-								? groupReceipts(filtered).map((bucket) => (
-										<GroupTile key={bucket.key} bucket={bucket} onOpen={(receipt) => openPreview(receipt, bucket)} />
-									))
+								? groupReceipts(filtered).map((item) =>
+										item.type === 'group' ? (
+											<GroupCard key={item.key} group={item} onOpen={(receipt) => openPreview(receipt, item)} />
+										) : (
+											<ReceiptTile
+												key={item.receipt.id}
+												receipt={item.receipt}
+												onOpen={() => openPreview(item.receipt)}
+											/>
+										),
+									)
 								: filtered.map((receipt) => (
 										<ReceiptTile
 											key={receipt.id}
@@ -631,7 +712,25 @@ export default function Folders({ goTo }) {
 						onScan={() => handleScanReceipt()}
 						notice={
 							<>
-								<GroupNotice receipt={currentPreviewReceipt} />
+								<GroupNotice
+									receipt={currentPreviewReceipt}
+									count={previewGroupMembers.length}
+									onRename={() =>
+										setRenameGroup({
+											ids: previewGroupMembers.map((r) => r.id),
+											name: currentPreviewReceipt.groupName,
+										})
+									}
+									onRemove={() =>
+										changeGroupFromPreview([currentPreviewReceipt.id], 'Removed from the group.')
+									}
+									onUngroupAll={() =>
+										changeGroupFromPreview(
+											previewGroupMembers.map((r) => r.id),
+											'Group removed. The receipts are on their own again.',
+										)
+									}
+								/>
 								<DuplicateReview
 									duplicate={currentPreviewReceipt.duplicate}
 									onReview={handleReviewDuplicate}
@@ -700,9 +799,22 @@ export default function Folders({ goTo }) {
 
 			{groupDialog && (
 				<GroupNameModal
-					selectedCount={selectedIds.size}
+					title={`Group ${selectedIds.size} receipt${selectedIds.size === 1 ? '' : 's'}`}
+					existingNames={groupOptions.map((g) => g.name)}
+					busy={groupBusy}
 					onClose={() => setGroupDialog(false)}
-					onConfirm={handleCreateGroup}
+					onSubmit={handleCreateGroup}
+				/>
+			)}
+
+			{renameGroup && (
+				<GroupNameModal
+					title="Rename group"
+					initial={renameGroup.name}
+					existingNames={groupOptions.map((g) => g.name)}
+					busy={groupBusy}
+					onClose={() => setRenameGroup(null)}
+					onSubmit={handleRenameGroup}
 				/>
 			)}
 
@@ -820,39 +932,50 @@ function ReceiptTile({ receipt, selecting, selected, selectable, onToggle, onOpe
 	)
 }
 
-function GroupTile({ bucket, onOpen }) {
-	const total = bucket.receipts.reduce((sum, r) => sum + (r.amount ?? 0), 0)
-	const notSet = bucket.receipts.filter((r) => isUnset(r)).length
-	const isGroup = bucket.receipts.length > 1
+function GroupCard({ group, onOpen }) {
+	const [imageFailed, setImageFailed] = useState(false)
+	const cover = group.members.find((m) => m.thumbnail) ?? group.members[0]
+	const needsReview = group.members.some(needsDuplicateReview)
 	return (
 		<button
 			type="button"
-			onClick={() => onOpen(bucket.receipts[0])}
+			aria-label={`Open group ${group.name}, ${group.members.length} receipts`}
+			onClick={() => onOpen(group.members[0])}
 			className="group relative flex flex-col overflow-hidden rounded-[14px] border border-line bg-white text-left shadow-sm transition-[transform,box-shadow,border-color] duration-200 ease-out hover:-translate-y-0.5 hover:shadow-md hover:border-blue"
 		>
 			<div className="relative aspect-[1.15]">
 				<div className="absolute inset-0 translate-x-2 rounded-[14px] border border-line bg-paper" />
 				<div className="absolute inset-0 translate-x-1 rounded-[14px] border border-line bg-white" />
-				<img
-					src={bucket.receipts[0].thumbnail}
-					alt=""
-					loading="lazy"
-					className="absolute inset-0 h-full w-full rounded-[14px] object-cover"
-				/>
-				{isGroup && (
-					<span className="absolute top-2 right-2 rounded-full bg-blue px-2 py-0.5 text-[10px] font-bold text-white">
-						{bucket.receipts.length} receipts
+				{!imageFailed ? (
+					<img
+						src={cover.thumbnail}
+						alt=""
+						loading="lazy"
+						onError={() => setImageFailed(true)}
+						className="absolute inset-0 h-full w-full rounded-[14px] object-cover"
+					/>
+				) : (
+					<div className="absolute inset-0 flex items-center justify-center rounded-[14px] bg-paper text-muted">
+						<Icon name="folder" size={34} className="opacity-40" />
+					</div>
+				)}
+				<span className="absolute top-2 right-2 rounded-full bg-blue px-2 py-0.5 text-[10px] font-bold text-white">
+					{group.members.length} receipts
+				</span>
+				{needsReview && (
+					<span className="absolute bottom-2 left-2 rounded-full bg-brown-soft px-2 py-0.5 text-[10px] font-bold text-brown">
+						Duplicate? Review
 					</span>
 				)}
 			</div>
 			<div className="p-3">
 				<p className="flex items-center gap-1 truncate text-[13px] font-bold text-blue">
 					<Icon name="folder" size={13} />
-					{isGroup ? bucket.name ?? 'Group' : bucket.receipts[0].label || bucket.receipts[0].filename}
+					{group.name}
 				</p>
 				<p className="mt-0.5 truncate text-[11px] text-muted">
-					{formatMoney(total)}
-					{notSet > 0 && ` · ${notSet} not set`}
+					{formatMoney(group.total)}
+					{group.unset > 0 && ` · ${group.unset} not set`}
 				</p>
 			</div>
 		</button>

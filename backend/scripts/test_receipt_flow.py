@@ -188,7 +188,7 @@ with TestClient(app) as client:
         counts["inserted"] == 2
         and counts["updated"] == 0
         and counts["deleted"] == 0
-        and counts["groups"] == ["November"],
+        and counts["groups"] == 1,
         json.dumps(counts),
     )
 

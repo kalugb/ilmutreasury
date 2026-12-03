@@ -81,7 +81,11 @@ class GoogleDriveService:
         top-level folder (used by receipt groups). Folders themselves
         are excluded from the result.
         """
-        results = list(self.get_folder_content_by_id_with_pagination(folder_id))
+        results = [
+            entry
+            for entry in self.get_folder_content_by_id_with_pagination(folder_id)
+            if entry.get("mimeType") != FOLDER_MIME
+        ]
         queue: list[tuple[str, str, int]] = []
         for entry in self.get_folder_content_by_id_with_pagination(folder_id):
             if entry.get("mimeType") == FOLDER_MIME:

@@ -14,8 +14,9 @@ class ReceiptUpdate(BaseModel):
 class ReceiptGroup(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    ids: list[str] = Field(..., min_length=1)
-    name: str
+    ids: list[str] = Field(..., min_length=1, max_length=200)
+    # name null/blank = ungroup (doc 07).
+    name: str | None = Field(None, max_length=80)
 
 
 class ReceiptDelete(BaseModel):

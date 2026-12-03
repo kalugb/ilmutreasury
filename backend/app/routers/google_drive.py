@@ -352,16 +352,18 @@ async def _run_sync(request: Request, team_id: str, owner_id: str | None = None)
             "description": None,
             "label": None,
         }
+        existing = await mongo.read(RECEIPTS_COLLECTION, match)
         if group_name:
             group_names.add(group_name)
             # Folder groups never override a manual grouping (doc 07).
-            existing = await mongo.read(RECEIPTS_COLLECTION, match)
-            if existing and existing.get("groupSource") != "manual":
+            if existing is None or existing.get("groupSource") != "manual":
                 set_fields["groupName"] = group_name
                 set_fields["groupSource"] = "folder"
-            elif existing is None:
-                set_fields["groupName"] = group_name
-                set_fields["groupSource"] = "folder"
+        elif existing is not None and existing.get("groupSource") == "folder":
+            # The file left its folder: drop a folder-made group only;
+            # manual groups and manual ungroups are untouched (doc 07).
+            set_fields["groupName"] = None
+            set_fields["groupSource"] = None
         matched, _ = await mongo.upsert_preserving(
             RECEIPTS_COLLECTION, match, set_fields, insert_defaults
         )
@@ -396,7 +398,7 @@ async def _run_sync(request: Request, team_id: str, owner_id: str | None = None)
         "updated": updated,
         "deleted": deleted,
         "total": len(files),
-        "groups": sorted(group_names),
+        "groups": len(group_names),
     }
 
 
@@ -860,25 +862,38 @@ async def group_receipts(
 ):
     mongo = _mongo(request)
     team_oid, _, _ = await _team_ids(request, team_id, owner_id)
-    name = body.name.strip()
-    if not name:
+    # Blank/null name = ungroup (doc 07).
+    name = (body.name or "").strip() or None
+
+    docs = [
+        await _find_receipt(mongo, team_oid, file_id)
+        for file_id in dict.fromkeys(body.ids)
+    ]
+    if any(doc is None for doc in docs):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Group name cannot be empty",
+            detail="Some receipts were not found in this team",
         )
-    updated = 0
-    for file_id in body.ids:
-        doc = await _find_receipt(mongo, team_oid, file_id)
-        if doc is None:
-            continue
-        await mongo.update_one(
+
+    if name is not None:
+        # Reuse the stored spelling of an existing group with the same
+        # case-insensitive name (doc 07).
+        existing = await mongo.read_many(
             RECEIPTS_COLLECTION,
-            {"_id": doc["_id"]},
-            {"$set": {"groupName": name, "groupSource": "manual"}},
+            {"departmentID": team_oid, "groupName": {"$ne": None}},
         )
-        updated += 1
+        for doc in existing:
+            if (doc.get("groupName") or "").casefold() == name.casefold():
+                name = doc["groupName"]
+                break
+
+    result = await mongo.update(
+        RECEIPTS_COLLECTION,
+        {"_id": {"$in": [doc["_id"] for doc in docs]}},
+        {"$set": {"groupName": name, "groupSource": "manual"}},
+    )
     cache.store.delete(_cache_key(team_oid))
-    return {"updated": updated, "groupName": name}
+    return {"updated": result.matched_count, "groupName": name}
 
 
 # --- duplicate review / check (doc 08) -----------------------------------

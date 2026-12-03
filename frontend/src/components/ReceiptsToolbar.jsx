@@ -141,15 +141,17 @@ export default function ReceiptsToolbar({
 									Set missing amounts ({unsetCount})
 								</button>
 							)}
-							<button
-								type="button"
-								className={button.outline}
-								onClick={onGroup}
-								disabled={count === 0 || selecting}
-								title="Combine selected receipts into a group"
-							>
-								Group receipts
-							</button>
+							{!readOnly && (
+								<button
+									type="button"
+									className={button.outline}
+									onClick={onGroup}
+									disabled={count === 0 || selecting}
+									title="Combine selected receipts into a group"
+								>
+									Group receipts
+								</button>
+							)}
 							{!readOnly && (
 								<button
 									type="button"

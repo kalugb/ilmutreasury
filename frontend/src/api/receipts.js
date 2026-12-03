@@ -205,21 +205,52 @@ export async function listReceipts(orgId) {
 	return lists.flatMap((list, index) => list.map((r) => ({ ...r, teamId: teams[index].id })))
 }
 
+// Group identity: trimmed, lowercased; empty string = no group (doc 07).
 export function groupKey(r) {
-	return r.groupName ?? r.id
+	return (r.groupName ?? '').trim().toLowerCase()
 }
 
+export const memberCollator = new Intl.Collator(undefined, {
+	numeric: true,
+	sensitivity: 'base',
+})
+
+// Display items for the grouped view (doc 07 §4.1): takes the already
+// filtered + sorted list and returns {type:'receipt', receipt} or
+// {type:'group', key, name, members, total, unset} in the same order.
+// A group sits where its first member in the sorted list is.
 export function groupReceipts(receipts) {
+	const items = []
 	const groups = new Map()
 	for (const r of receipts) {
 		const key = groupKey(r)
-		if (!groups.has(key)) {
-			groups.set(key, { key, name: r.groupName ?? null, receipts: [] })
+		if (!key) {
+			items.push({ type: 'receipt', receipt: r })
+			continue
 		}
-		const bucket = groups.get(key)
-		bucket.receipts.push(r)
+		let bucket = groups.get(key)
+		if (!bucket) {
+			bucket = {
+				type: 'group',
+				key,
+				name: (r.groupName ?? '').trim(),
+				members: [],
+				total: 0,
+				unset: 0,
+			}
+			groups.set(key, bucket)
+			items.push(bucket)
+		}
+		bucket.members.push(r)
+		if (!isExcluded(r)) bucket.total += r.amount ?? 0
+		if (isUnset(r)) bucket.unset += 1
 	}
-	return [...groups.values()]
+	for (const bucket of groups.values()) {
+		bucket.members = bucket.members
+			.slice()
+			.sort((a, b) => memberCollator.compare(a.filename, b.filename))
+	}
+	return items
 }
 
 // Sort rules (doc 06 §4.3): no-date receipts last; amount sorts put
