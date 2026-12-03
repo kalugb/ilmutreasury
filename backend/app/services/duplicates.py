@@ -7,6 +7,8 @@ never blocks requests.
 
 import logging
 
+from app.routers.google_drive import _duplicate_pairs
+
 logger = logging.getLogger(__name__)
 
 RECEIPTS_COLLECTION = "receipts"
@@ -40,3 +42,18 @@ def ensure_indexes(mongo) -> None:
         )
     except Exception:
         logger.exception("Could not create %s", INDEX_UNIQ_LOCAL_CONTENT_HASH)
+
+
+def annotate(docs: list[dict]) -> dict:
+    """Duplicate state per receipt key over the org's receipt docs.
+
+    Thin wrapper over the receipts-router pair computation (doc 08)
+    returning `{receipt_key: {"status", "excluded"}}` for consumers
+    that already hold the whole org's receipts (dashboard, snapshots).
+    """
+    pairs = _duplicate_pairs(docs)
+    return {
+        key: {"status": pair["status"], "excluded": pair["excluded"]}
+        for key, pair in pairs.items()
+    }
+

@@ -3,104 +3,73 @@ import { PageHeader, Panel, PanelHead, KpiCard, Pill, th, td } from '../componen
 import { button } from '../components/button.js'
 import Icon from '../components/Icon.jsx'
 import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
-import * as teamsApi from '../api/teams.js'
-import * as receiptsApi from '../api/receipts.js'
-import * as cashinApi from '../api/cashin.js'
-import { list as listReimbursements } from '../api/reimbursement.js'
+import { useToast } from '../context/ToastContext.jsx'
+import { dashboardAPI } from '../api/dashboard.js'
 import { formatMoney } from '../utils/format.js'
 
-const cache = new Map()
+// Last overview per org, memory only (never written to browser storage).
+// Not cleared on logout — a different user in the same tab could see
+// the previous user's figures for one request.
+const lastOverview = new Map()
 
 export default function Dashboard({ goTo }) {
 	const selected = useSelectedOrganization()
-	const [data, setData] = useState(null)
-	const [updating, setUpdating] = useState(false)
-	const [stale, setStale] = useState(false)
+	const orgId = selected?.id ?? null
+	const toast = useToast()
+	const [loaded, setLoaded] = useState(null) // { orgId, value } fetched by this instance
+	const [failed, setFailed] = useState(false)
 
 	useEffect(() => {
-		if (!selected) return
+		if (!orgId) return
 		let cancelled = false
-		const cached = cache.get(selected.id)
 		const load = async () => {
+			setFailed(false)
 			try {
-			const [teams, receipts, cashIn, reimbursements] = await Promise.all([
-				teamsApi.getTeams(selected.id).catch(() => []),
-				receiptsApi.listReceipts(selected.id).catch(() => []),
-				cashinApi.list(selected.id).then((payload) => payload.records).catch(() => []),
-				listReimbursements(selected.id)
-					.then((payload) => payload.records)
-					.catch(() => []),
-			])
-			const next = { teams, receipts, cashIn, reimbursements }
-				cache.set(selected.id, next)
-				if (!cancelled) {
-					setData(next)
-					setStale(false)
-				}
+				const value = await dashboardAPI.getOverview(orgId)
+				lastOverview.set(orgId, value)
+				if (!cancelled) setLoaded({ orgId, value })
 			} catch {
-				if (!cancelled) setStale(true)
-			} finally {
-				if (!cancelled) setUpdating(false)
+				if (!cancelled) {
+					setFailed(true)
+					toast.showError('Could not load the overview.')
+				}
 			}
 		}
-		/* eslint-disable react-hooks/set-state-in-effect */
-		if (cached) setData(cached)
-		else setUpdating(true)
-		/* eslint-enable react-hooks/set-state-in-effect */
 		load()
 		return () => {
 			cancelled = true
 		}
-	}, [selected])
+	}, [orgId, toast])
 
 	if (!selected) return null
 
-	if (!data) return <p className="py-10 text-center text-xs text-muted">Loading overview…</p>
+	const remembered = lastOverview.get(orgId)
+	const fresh = loaded?.orgId === orgId
+	const value = fresh ? loaded.value : remembered
+	const stale = !fresh && Boolean(remembered)
+
+	if (!value) {
+		return failed ? (
+			<p className="py-10 text-center text-xs text-muted">Could not load the overview.</p>
+		) : (
+			<p className="py-10 text-center text-xs text-muted">Loading overview...</p>
+		)
+	}
 
 	const today = new Date().toLocaleDateString('en-MY', {
 		weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
 	})
+	const status = stale ? (failed ? 'Showing the last loaded figures (refresh failed).' : 'Updating...') : null
 
-	const counted = data.receipts.filter((receipt) => receipt.duplicate?.status !== 'confirmed')
-	const totalSpent = counted.reduce((sum, receipt) => sum + (receipt.amount ?? 0), 0)
-	const totalBudget = data.teams.reduce((sum, team) => sum + team.budget, 0)
-	const remainingBudget = totalBudget - totalSpent
-	const overBudget = remainingBudget < 0
-
-	const totalCashIn = data.cashIn.reduce((sum, entry) => sum + entry.amount, 0)
-	const totalReimbursed = data.reimbursements
-		.filter((record) => record.status === 'Reimbursed')
-		.reduce((sum, record) => sum + record.amount, 0)
-	const cashBalance = totalCashIn - totalReimbursed
-
-	const missingAmounts = counted.filter((receipt) => receipt.amount == null)
-	const pendingReview = counted.filter((receipt) => receipt.duplicate?.status === 'pending')
-	const pendingReimbursements = data.reimbursements.filter((record) => record.status !== 'Reimbursed')
-
-	const recentReceipts = counted
-		.slice()
-		.sort((a, b) => b.date.localeCompare(a.date))
-		.slice(0, 5)
-
-	const recentFlow = [
-		...data.cashIn.map((entry) => ({ id: entry.id, name: entry.name, date: entry.date, kind: 'Cash in', detail: entry.source, amount: entry.amount, positive: true })),
-		...data.reimbursements.map((record) => ({ id: record.id, name: record.name, date: record.date ?? '—', kind: 'Reimbursement', detail: record.status, amount: record.amount, positive: false })),
-	]
-		.sort((a, b) => b.date.localeCompare(a.date))
-		.slice(0, 5)
+	const { totals, teams, attention, cash, recentReceipts, notes } = value
+	const overBudget = totals.remaining < 0
 
 	return (
 		<>
 			<PageHeader
 				eyebrow={today}
 				title={`${selected.orgName} overview`}
-				subtitle={
-					updating
-						? 'Updating…'
-						: stale
-							? 'Showing the last loaded figures (refresh failed).'
-							: 'Spending, budgets and cash at a glance.'
-				}
+				subtitle={`Budgets, cash and what needs your attention.${status ? ` ${status}` : ''}`}
 				action={
 					<button type="button" className={button.primary} onClick={() => goTo('agent')}>
 						<Icon name="spark" size={15} />
@@ -113,47 +82,47 @@ export default function Dashboard({ goTo }) {
 				<KpiCard
 					state={overBudget ? 'alert' : 'hero'}
 					label="Total spent"
-					value={formatMoney(totalSpent)}
+					value={formatMoney(totals.spent)}
 					helper={
 						overBudget
-							? `Over budget by ${formatMoney(Math.abs(remainingBudget))}.`
-							: `${formatMoney(remainingBudget)} of ${formatMoney(totalBudget)} left.`
+							? `Over budget by ${formatMoney(Math.abs(totals.remaining))}.`
+							: `${formatMoney(totals.remaining)} left of ${formatMoney(totals.budget)}.`
 					}
 					helperIcon={overBudget ? 'insight' : 'receipt'}
 				>
-					{totalBudget > 0 && (
+					{totals.budget > 0 && (
 						<div className="mt-4 h-1.25 w-full overflow-hidden rounded-full bg-white/25">
 							<div
 								className="h-full rounded-full bg-white"
-								style={{ width: `${Math.min((totalSpent / totalBudget) * 100, 100)}%` }}
+								style={{ width: `${Math.min((totals.spent / totals.budget) * 100, 100)}%` }}
 							/>
 						</div>
 					)}
 				</KpiCard>
 				<KpiCard
-					state={cashBalance < 0 ? 'alert' : 'neutral'}
+					state={cash.balance < 0 ? 'alert' : 'neutral'}
 					label="Cash balance"
-					value={formatMoney(cashBalance)}
-					helper={cashBalance < 0 ? 'Negative balance — reimbursements exceed cash in.' : 'Cash in minus reimbursements paid.'}
-					helperIcon={cashBalance < 0 ? 'insight' : 'trend'}
+					value={formatMoney(cash.balance)}
+					helper={cash.balance < 0 ? 'Negative balance — reimbursements exceed cash in.' : 'Cash in minus reimbursements paid.'}
+					helperIcon={cash.balance < 0 ? 'insight' : 'trend'}
 				>
 					<div className="mt-4 flex gap-4 text-xs">
 						<div>
 							<p className="text-[10px] font-bold tracking-widest uppercase text-muted">Cash in</p>
-							<p className="font-bold text-green">{formatMoney(totalCashIn)}</p>
+							<p className="font-bold text-green">{formatMoney(cash.totalCashIn)}</p>
 						</div>
 						<div>
 							<p className="text-[10px] font-bold tracking-widest uppercase text-muted">Reimbursed</p>
-							<p className="font-bold text-red-600">{formatMoney(totalReimbursed)}</p>
+							<p className="font-bold text-red-600">{formatMoney(cash.totalReimbursement)}</p>
 						</div>
 					</div>
 				</KpiCard>
 				<Panel className="min-h-37.5">
 					<PanelHead title="Needs attention" className="mb-3" />
 					<div className="grid">
-						<AttentionRow label="Receipts without an amount" count={missingAmounts.length} onClick={() => goTo('folders')} />
-						<AttentionRow label="Possible duplicates" count={pendingReview.length} onClick={() => goTo('folders')} />
-						<AttentionRow label="Pending reimbursements" count={pendingReimbursements.length} onClick={() => goTo('reimbursement')} />
+						<AttentionRow label="Receipts with no amount" count={attention.missingAmount} onClick={() => goTo('folders')} />
+						<AttentionRow label="Duplicates to review" count={attention.duplicateReview} onClick={() => goTo('folders')} />
+						<AttentionRow label="Receipts not reimbursed" count={attention.notReimbursed} onClick={() => goTo('reimbursement')} />
 					</div>
 				</Panel>
 			</div>
@@ -169,20 +138,19 @@ export default function Dashboard({ goTo }) {
 							</button>
 						}
 					/>
-					{data.teams.length === 0 ? (
+					{teams.length === 0 ? (
 						<p className="py-6 text-center text-xs text-muted">No teams yet.</p>
 					) : (
 						<div className="grid gap-3.5">
-							{data.teams.map((team) => {
-								const left = team.budget - team.spent
-								const over = left < 0
+							{teams.map((team) => {
+								const over = team.remaining < 0
 								const percent = team.budget > 0 ? Math.min((team.spent / team.budget) * 100, 100) : 0
 								return (
 									<div key={team.id}>
 										<div className="flex items-baseline justify-between gap-3">
 											<p className="text-[13px] font-bold text-ink">{team.name}</p>
 											<p className={`text-xs font-bold ${over ? 'text-red-600' : 'text-muted'}`}>
-												{over ? `Over by ${formatMoney(Math.abs(left))}` : `${formatMoney(team.spent)} / ${formatMoney(team.budget)} · ${formatMoney(left)} left`}
+												{over ? `Over by ${formatMoney(Math.abs(team.remaining))}` : `${formatMoney(team.spent)} / ${formatMoney(team.budget)} · ${formatMoney(team.remaining)} left`}
 											</p>
 										</div>
 										<div className="mt-1.5 h-1.5 rounded-full bg-paper">
@@ -203,10 +171,7 @@ export default function Dashboard({ goTo }) {
 						</div>
 					</div>
 					<ul className="mt-4">
-						{[
-							'AI reads receipts but you approve every save.',
-							'Receipts without amounts do not count toward budgets yet.',
-						].map((line) => (
+						{notes.map((line) => (
 							<li key={line} className="flex items-start gap-2.5 border-t border-[rgba(119,82,52,0.16)] py-3 first:border-t-0 first:pt-0 text-[13px] leading-[1.55] text-brown-dark">
 								<span className="mt-1.5 size-2 shrink-0 rounded-[2px] bg-brown" />
 								{line}
@@ -220,6 +185,7 @@ export default function Dashboard({ goTo }) {
 				<Panel>
 					<PanelHead
 						title="Recent receipts"
+						subtitle={`Latest across all teams · ${totals.receiptCount} in total`}
 						action={
 							<button type="button" className={button.secondary} onClick={() => goTo('folders')}>
 								View receipts
@@ -238,22 +204,17 @@ export default function Dashboard({ goTo }) {
 								</tr>
 							</thead>
 							<tbody>
-								{recentReceipts.map((receipt) => {
-									const team = data.teams.find((t) => t.id === receipt.teamId)
-									return (
-										<tr key={receipt.id}>
-											<td className={td}>{receipt.date}</td>
-											<td className={`${td} font-semibold text-ink`}>{receipt.filename}</td>
-											<td className={td}>{team?.name ?? '—'}</td>
-											<td className={`${td} font-bold text-ink`}>
-												{receipt.amount == null ? <span className="text-brown">Amount not set</span> : formatMoney(receipt.amount)}
-											</td>
-											<td className={td}>
-												{receipt.reimbursed ? <Pill tone="green">Reimbursed</Pill> : <Pill tone="brown">Not reimbursed</Pill>}
-											</td>
-										</tr>
-									)
-								})}
+								{recentReceipts.map((receipt) => (
+									<tr key={receipt.id}>
+										<td className={td}>{receipt.date || '—'}</td>
+										<td className={`${td} font-semibold text-ink`}>{receipt.label || receipt.name}</td>
+										<td className={td}>{receipt.teamName}</td>
+										<td className={`${td} font-bold text-ink`}>
+											{receipt.unset ? <span className="text-brown">Amount not set</span> : formatMoney(receipt.amount)}
+										</td>
+										<td className={td}>{statusBadge(receipt)}</td>
+									</tr>
+								))}
 								{recentReceipts.length === 0 && (
 									<tr>
 										<td colSpan={5} className="border-t border-line py-6 text-center text-xs text-muted">No receipts yet.</td>
@@ -273,18 +234,18 @@ export default function Dashboard({ goTo }) {
 							</button>
 						}
 					/>
-					{recentFlow.length === 0 ? (
-						<p className="py-6 text-center text-xs text-muted">No cash movements yet.</p>
+					{cash.history.length === 0 ? (
+						<p className="py-6 text-center text-xs text-muted">No cash flow yet.</p>
 					) : (
 						<div className="grid">
-							{recentFlow.map((row) => (
+							{cash.history.map((row) => (
 								<div key={`${row.kind}-${row.id}`} className="flex items-center gap-3 border-t border-line py-3 first:border-t-0 first:pt-0">
 									<div className="min-w-0 flex-1">
 										<p className="truncate text-[13px] font-semibold text-ink">{row.name}</p>
 										<p className="mt-0.5 truncate text-xs text-muted">{row.date} · {row.kind} · {row.detail}</p>
 									</div>
-									<p className={`text-xs font-bold ${row.positive ? 'text-green' : 'text-red-600'}`}>
-										{row.positive ? '+' : '-'}{formatMoney(row.amount)}
+									<p className={`text-xs font-bold ${row.kind === 'Cash in' ? 'text-green' : 'text-red-600'}`}>
+										{row.kind === 'Cash in' ? '+' : '-'}{formatMoney(row.amount)}
 									</p>
 								</div>
 							))}
@@ -294,6 +255,13 @@ export default function Dashboard({ goTo }) {
 			</div>
 		</>
 	)
+}
+
+function statusBadge(receipt) {
+	if (receipt.duplicate === 'confirmed') return <Pill tone="neutral">Duplicate (excluded)</Pill>
+	if (receipt.duplicate === 'pending') return <Pill tone="amber">Duplicate?</Pill>
+	if (receipt.reimbursed) return <Pill tone="green">Reimbursed</Pill>
+	return <Pill tone="brown">Not reimbursed</Pill>
 }
 
 function AttentionRow({ label, count, onClick }) {
