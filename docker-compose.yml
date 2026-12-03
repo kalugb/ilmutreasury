@@ -1,6 +1,18 @@
 # Dev infrastructure. Start with: docker compose up -d
 # Redis backs the receipt cache (services/cache.py) and sessions
 # (services/users.py); both fall back to in-process when it's down.
+#
+# backend + frontend are the app services. Both containers read the
+# same keys as backend/.env but from this file's environment blocks:
+#   - MONGODB_URI points at the host's local MongoDB (not
+#     containerized here), reachable via host.docker.internal on
+#     Windows/macOS. mongod must be running.
+#   - MONGODB_DATABASE_NAME and HISTORY_DATABASE_NAME keep the local
+#     db name (ilmutreasurer).
+#   - The rest of the secrets (Supabase, Groq, Google, Brevo) come
+#     from backend/.env via the env_file directive.
+# frontend (nginx) serves the Vite build on :5173 and proxies /api to
+# the backend container, replacing the Vite dev-server proxy.
 
 services:
   redis:
@@ -10,6 +22,36 @@ services:
       - "6379:6379"
     volumes:
       - redis-data:/data
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      MONGODB_URI: mongodb://host.docker.internal:27017/
+      MONGODB_DATABASE_NAME: ilmutreasurer
+      HISTORY_DATABASE_NAME: ilmutreasurer_history
+    env_file:
+      - backend/.env
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      # Root context so frontend/.dockerignore can exclude
+      # node_modules/dist before the build stage copies files.
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
     restart: unless-stopped
 
 volumes:
