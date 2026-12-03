@@ -11,6 +11,7 @@ from app.routers import (
     google_connect,
     google_drive,
     organization,
+    reimbursement,
     teams,
     users,
 )
@@ -58,6 +59,13 @@ async def lifespan(app: FastAPI):
             logging.getLogger(__name__).exception(
                 "Could not create AI history indexes"
             )
+        # Best-effort reimbursement receipt-link index (doc 11 §3).
+        try:
+            await run_in_threadpool(reimbursement.ensure_indexes, mongo_service)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not create the reimbursement receipt-link index"
+            )
     app.state.mongo = mongo_service
     app.state.history_mongo = mongo_service.history_db
     yield
@@ -79,6 +87,7 @@ app.include_router(ai_history.router)
 app.include_router(agent.router)
 app.include_router(google_drive.router)
 app.include_router(organization.router)
+app.include_router(reimbursement.router)
 app.include_router(teams.router)
 app.include_router(users.router)
 app.include_router(google_connect.router)

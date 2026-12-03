@@ -6,6 +6,7 @@ import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import * as teamsApi from '../api/teams.js'
 import * as receiptsApi from '../api/receipts.js'
 import * as cashflowApi from '../api/cashflow.js'
+import { list as listReimbursements } from '../api/reimbursement.js'
 import { formatMoney } from '../utils/format.js'
 
 const cache = new Map()
@@ -26,7 +27,9 @@ export default function Dashboard({ goTo }) {
 				teamsApi.getTeams(selected.id).catch(() => []),
 				receiptsApi.listReceipts(selected.id).catch(() => []),
 				cashflowApi.listCashIn(selected.id).catch(() => []),
-				cashflowApi.listReimbursements(selected.id).catch(() => []),
+				listReimbursements(selected.id)
+					.then((payload) => payload.records)
+					.catch(() => []),
 			])
 			const next = { teams, receipts, cashIn, reimbursements }
 				cache.set(selected.id, next)
@@ -66,13 +69,13 @@ export default function Dashboard({ goTo }) {
 
 	const totalCashIn = data.cashIn.reduce((sum, entry) => sum + entry.amount, 0)
 	const totalReimbursed = data.reimbursements
-		.filter((record) => record.status === 'reimbursed')
+		.filter((record) => record.status === 'Reimbursed')
 		.reduce((sum, record) => sum + record.amount, 0)
 	const cashBalance = totalCashIn - totalReimbursed
 
 	const missingAmounts = counted.filter((receipt) => receipt.amount == null)
 	const pendingReview = counted.filter((receipt) => receipt.duplicate?.status === 'pending')
-	const pendingReimbursements = data.reimbursements.filter((record) => record.status !== 'reimbursed')
+	const pendingReimbursements = data.reimbursements.filter((record) => record.status !== 'Reimbursed')
 
 	const recentReceipts = counted
 		.slice()
@@ -81,7 +84,7 @@ export default function Dashboard({ goTo }) {
 
 	const recentFlow = [
 		...data.cashIn.map((entry) => ({ id: entry.id, name: entry.name, date: entry.date, kind: 'Cash in', detail: entry.source, amount: entry.amount, positive: true })),
-		...data.reimbursements.map((record) => ({ id: record.id, name: record.name, date: record.date, kind: 'Reimbursement', detail: record.status, amount: record.amount, positive: false })),
+		...data.reimbursements.map((record) => ({ id: record.id, name: record.name, date: record.date ?? '—', kind: 'Reimbursement', detail: record.status, amount: record.amount, positive: false })),
 	]
 		.sort((a, b) => b.date.localeCompare(a.date))
 		.slice(0, 5)
