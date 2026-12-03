@@ -48,11 +48,22 @@ export default function Modal({
 		[busy, onClose],
 	)
 
+	// Scroll lock keyed ONLY on `open`: the handler effect below re-runs
+	// on every `busy`/`onClose` identity change, and a re-run would
+	// capture the lock's own 'hidden' as the "previous" overflow, so the
+	// final unmount would leave the page unscrollable.
+	useEffect(() => {
+		if (!open) return undefined
+		const previousOverflow = document.body.style.overflow
+		document.body.style.overflow = 'hidden'
+		return () => {
+			document.body.style.overflow = previousOverflow
+		}
+	}, [open])
+
 	useEffect(() => {
 		if (!open) return undefined
 		document.addEventListener('keydown', handleKeyDown, true)
-		const previousOverflow = document.body.style.overflow
-		document.body.style.overflow = 'hidden'
 		const previousFocus = document.activeElement
 		const timer = setTimeout(() => {
 			const first = panelRef.current?.querySelector(FOCUSABLE)
@@ -60,7 +71,6 @@ export default function Modal({
 		}, 0)
 		return () => {
 			document.removeEventListener('keydown', handleKeyDown, true)
-			document.body.style.overflow = previousOverflow
 			clearTimeout(timer)
 			if (previousFocus instanceof HTMLElement) previousFocus.focus()
 		}
