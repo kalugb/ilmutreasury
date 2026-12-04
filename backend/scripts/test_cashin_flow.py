@@ -90,7 +90,8 @@ supabase_ops._client = type(
     "FakeSupabase", (), {"storage": property(lambda self: _FakeStorageRoot())}
 )()
 
-from app.services.users import issue_session
+from scripts._auth_stub import install as install_auth_stub
+install_auth_stub(app)
 
 IMG_BYTES = b"\x89PNG\r\n\x1a\n" + b"p" * 16
 
@@ -107,8 +108,8 @@ def check(label, condition, extra=""):
 
 
 with TestClient(app, raise_server_exceptions=False) as client:
-    A = {"session": issue_session(OWNER)}
-    B = {"session": issue_session(OTHER)}
+    A = {"sb_access": OWNER}
+    B = {"sb_access": OTHER}
 
     org = client.post(
         "/api/organizations", json={"orgName": "Cashin Org", "ownerId": "x"}, cookies=A

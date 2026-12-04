@@ -12,7 +12,7 @@ from bson import ObjectId
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.users import issue_session
+from scripts._auth_stub import install as install_auth_stub
 from app.services.mongodb.mongodb_ops import MongoService
 
 mongo = MongoService()
@@ -27,9 +27,11 @@ db.user.delete_many({"userKey": {"$in": ["owner_a", "owner_b"]}})
 db.user.insert_one({"userKey": "owner_a", "username": "a"})
 db.user.insert_one({"userKey": "owner_b", "username": "b"})
 
+install_auth_stub(app)
+
 with TestClient(app) as client:
-    A = {"session": issue_session("owner_a")}
-    B = {"session": issue_session("owner_b")}
+    A = {"sb_access": "owner_a"}
+    B = {"sb_access": "owner_b"}
 
     # unauthorized without a cookie
     assert client.get("/api/organizations", cookies={}).status_code == 401

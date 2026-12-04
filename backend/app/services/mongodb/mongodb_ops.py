@@ -6,6 +6,7 @@ from pymongo.collection import Collection
 from pymongo.results import DeleteResult, InsertOneResult, UpdateResult
 
 from app.config import (
+    AI_DATABASE_NAME,
     HISTORY_DATABASE_NAME,
     MONGODB_DATABASE_NAME,
     MONGODB_PASSWORD,
@@ -50,6 +51,7 @@ class MongoService:
         self.client: MongoClient | None = None
         self.db = None
         self.history_db = None
+        self.ai_db = None
 
     def connect(self) -> None:
         self.client = build_client()
@@ -61,6 +63,11 @@ class MongoService:
             if HISTORY_DATABASE_NAME
             else self.db
         )
+        self.ai_db = (
+            self.client[AI_DATABASE_NAME]
+            if AI_DATABASE_NAME
+            else self.history_db
+        )
 
     def close(self) -> None:
         if self.client is not None:
@@ -68,6 +75,7 @@ class MongoService:
         self.client = None
         self.db = None
         self.history_db = None
+        self.ai_db = None
 
     def collection(self, name: str) -> Collection:
         if self.db is None:

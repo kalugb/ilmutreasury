@@ -137,18 +137,18 @@ async def delete_conversation(
     # Doc 15 §5.5: cascade the conversation's export files (records
     # first, then best-effort the stored objects — a stray private
     # file is harmless).
-    history_db = request.app.state.history_mongo
-    if history_db is not None:
+    ai_db = getattr(request.app.state, "ai_mongo", None)
+    if ai_db is not None:
         try:
             records = await run_in_threadpool(
                 lambda: list(
-                    history_db[EXPORTS_COLLECTION].find(
+                    ai_db[EXPORTS_COLLECTION].find(
                         {"conversationId": doc["_id"]}
                     )
                 )
             )
             await run_in_threadpool(
-                lambda: history_db[EXPORTS_COLLECTION].delete_many(
+                lambda: ai_db[EXPORTS_COLLECTION].delete_many(
                     {"conversationId": doc["_id"]}
                 )
             )
@@ -160,7 +160,7 @@ async def delete_conversation(
 
 
 async def _store_files(
-    mongo, history_db, owner_id: str, org_id, conversation_oid, made: list[dict]
+    mongo, ai_db, owner_id: str, org_id, conversation_oid, made: list[dict]
 ) -> tuple[list[dict], int]:
     """Upload each built workbook and record it (doc 15 §5.3).
 
@@ -170,7 +170,7 @@ async def _store_files(
     """
     saved: list[dict] = []
     failed = 0
-    if history_db is None:
+    if ai_db is None:
         failed = len(made)
     else:
         for item in made:
@@ -190,7 +190,7 @@ async def _store_files(
                     "createdAt": datetime.now(timezone.utc),
                 }
                 await run_in_threadpool(
-                    lambda: history_db[EXPORTS_COLLECTION].insert_one(record)
+                    lambda: ai_db[EXPORTS_COLLECTION].insert_one(record)
                 )
                 saved.append(
                     {
@@ -338,7 +338,7 @@ async def post_message(
         text = "".join(assembled)
         files, failed_count = await _store_files(
             mongo,
-            request.app.state.history_mongo,
+            getattr(request.app.state, "ai_mongo", None),
             owner_id,
             org_id,
             doc["_id"],
@@ -379,8 +379,8 @@ async def download_export_file(
     request: Request,
     owner_id: str = Depends(current_owner_id),
 ):
-    history_db = request.app.state.history_mongo
-    if history_db is None:
+    ai_db = getattr(request.app.state, "ai_mongo", None)
+    if ai_db is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database not available",
@@ -394,7 +394,7 @@ async def download_export_file(
     # Missing and someone else's file return the SAME 404 — no
     # existence leak.
     record = await run_in_threadpool(
-        lambda: history_db[EXPORTS_COLLECTION].find_one({"_id": oid})
+        lambda: ai_db[EXPORTS_COLLECTION].find_one({"_id": oid})
     )
     if record is None or record.get("userId") != owner_id:
         raise HTTPException(
@@ -424,20 +424,20 @@ async def download_export_file(
     )
 
 
-def sweep_expired_exports(history_db) -> None:
+def sweep_expired_exports(ai_db) -> None:
     """Delete export records (and their files) older than EXPORT_DAYS.
 
     Blocking and best effort (doc 15 §5.5): called at startup only; a
     failure is logged and the files linger until the next start.
     """
-    if history_db is None:
+    if ai_db is None:
         return
     try:
         cutoff = datetime.now(timezone.utc) - timedelta(days=EXPORT_DAYS)
         old = list(
-            history_db[EXPORTS_COLLECTION].find({"createdAt": {"$lt": cutoff}})
+            ai_db[EXPORTS_COLLECTION].find({"createdAt": {"$lt": cutoff}})
         )
-        history_db[EXPORTS_COLLECTION].delete_many(
+        ai_db[EXPORTS_COLLECTION].delete_many(
             {"createdAt": {"$lt": cutoff}}
         )
     except Exception:

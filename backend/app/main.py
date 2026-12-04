@@ -1,8 +1,9 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.routers import (
     agent,
@@ -18,6 +19,7 @@ from app.routers import (
     users,
 )
 from app.services import duplicates
+from app.services.auth import allowed_origins, origin_allowed
 from app.services.google import drive_tokens
 from app.services.mongodb.mongodb_ops import MongoService
 
@@ -29,11 +31,7 @@ mongo_service.connect()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Dev default user (userKey "1") exists before the first session.
     if mongo_service.client is not None:
-        from app.routers.auth import ensure_default_user
-
-        await ensure_default_user(mongo_service)
         try:
             count = drive_tokens.connected_count(mongo_service.db)
             logging.getLogger(__name__).info(
@@ -41,10 +39,23 @@ async def lifespan(app: FastAPI):
             )
         except Exception:
             pass
+        # Best-effort user + email-code indexes (doc 01 §14).
+        from fastapi.concurrency import run_in_threadpool
+
+        from app.services import email_codes, users
+
+        for label, ensure in (
+            ("user indexes", users.ensure_indexes),
+            ("email code indexes", email_codes.ensure_indexes),
+        ):
+            try:
+                await run_in_threadpool(ensure, mongo_service.db)
+            except Exception as exc:
+                logging.getLogger(__name__).warning(
+                    "Could not create %s: %s", label, exc
+                )
         # Best-effort duplicate-detection indexes (doc 06 §2.2).
         try:
-            from fastapi.concurrency import run_in_threadpool
-
             await run_in_threadpool(duplicates.ensure_indexes, mongo_service)
         except Exception:
             logging.getLogger(__name__).exception(
@@ -83,7 +94,7 @@ async def lifespan(app: FastAPI):
             from app.routers.agent import sweep_expired_exports
 
             await run_in_threadpool(
-                sweep_expired_exports, mongo_service.history_db
+                sweep_expired_exports, mongo_service.ai_db
             )
         except Exception:
             logging.getLogger(__name__).exception(
@@ -91,15 +102,30 @@ async def lifespan(app: FastAPI):
             )
     app.state.mongo = mongo_service
     app.state.history_mongo = mongo_service.history_db
+    app.state.ai_mongo = mongo_service.ai_db
     yield
     mongo_service.close()
 
 
 app = FastAPI(lifespan=lifespan)
 
+
+@app.middleware("http")
+async def reject_foreign_origin(request: Request, call_next):
+    """CSRF backstop: SameSite=Lax cookies plus this Origin check on
+    every state-changing method (doc 01 §13)."""
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("origin")
+        if origin and not origin_allowed(origin):
+            return JSONResponse({"detail": "Cross-site request blocked"}, 403)
+    return await call_next(request)
+
+
+# CORS is added after the guard so it is outermost and answers
+# preflights first.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=allowed_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

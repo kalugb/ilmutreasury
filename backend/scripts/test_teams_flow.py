@@ -10,7 +10,7 @@ from bson import ObjectId
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services.users import issue_session
+from scripts._auth_stub import install as install_auth_stub
 from app.services.mongodb.mongodb_ops import MongoService
 
 mongo = MongoService()
@@ -31,9 +31,11 @@ org_b = db.organizations.insert_one(
     {"orgName": "Teams Org B", "ownerId": "owner_b"}
 ).inserted_id
 
+install_auth_stub(app)
+
 with TestClient(app) as client:
-    A = {"session": issue_session("owner_a")}
-    B = {"session": issue_session("owner_b")}
+    A = {"sb_access": "owner_a"}
+    B = {"sb_access": "owner_b"}
     OA = str(org_a)
     OB = str(org_b)
 

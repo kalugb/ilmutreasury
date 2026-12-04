@@ -4,45 +4,67 @@ import { button } from '../components/button.js'
 import { useCurrentUser } from '../context/AuthContext.jsx'
 import * as authApi from '../api/auth.js'
 
-// One component, five modes (doc 7.1): signin, signup, verify, forgot,
-// reset. Forward transitions slide in from the right, back from the
-// left; the first render does not animate.
+// One component, five modes (doc 01 §15): signin, signup, verify,
+// forgot, reset. Forward transitions slide in from the right, back
+// from the left; the first render does not animate.
 
 const MODES = ['signin', 'signup', 'verify', 'forgot', 'reset']
 
 const MODE_COPY = {
 	signin: { title: 'Welcome back', subtitle: 'Sign in to your treasurer workspace.' },
 	signup: { title: 'Create your account', subtitle: 'Start tracking receipts and budgets in minutes.' },
-	verify: { title: 'Check your email', subtitle: 'We sent a 6-digit code to finish signing up.' },
+	verify: { title: 'Check your email', subtitle: 'It expires in 10 minutes.' },
 	forgot: { title: 'Forgot password?', subtitle: 'Enter your email and we will send a reset code.' },
 	reset: { title: 'Set a new password', subtitle: 'Use the code we emailed you.' },
 }
 
-function friendlyError(error, fallback) {
+const GOOGLE_MESSAGES = {
+	error: 'Google sign-in did not finish. Please try again.',
+	disabled: 'This account is disabled.',
+}
+
+function errorText(error, fallback = 'Something went wrong. Please try again.') {
 	if (!error) return ''
-	if (error.message?.includes('Network')) return 'We could not reach the server. Check your connection and try again.'
-	return error.response?.data?.detail ?? fallback
+	if (!error.response) return "Can't reach the server. Check your connection and try again."
+	const detail = error.response.data?.detail
+	if (typeof detail === 'string') return detail
+	if (detail?.message) return detail.message
+	if (Array.isArray(detail) && detail[0]?.msg) {
+		return String(detail[0].msg).replace('Value error, ', '')
+	}
+	return fallback
+}
+
+// Google sign-in lands back on /?auth=error|disabled: read it once at
+// mount (URLSearchParams is cheap) and clean the address bar.
+function initialAuthError() {
+	const params = new URLSearchParams(window.location.search)
+	const flag = params.get('auth')
+	if (flag && GOOGLE_MESSAGES[flag]) {
+		window.history.replaceState({}, '', '/')
+		return GOOGLE_MESSAGES[flag]
+	}
+	return ''
 }
 
 export default function Login() {
-	const { signIn, signUpAndVerify } = useCurrentUser()
-	const [mode, setMode] = useState('signin')
-	const [direction, setDirection] = useState(0)
-	const [values, setValues] = useState({})
-	const [busy, setBusy] = useState(false)
-	const [error, setError] = useState('')
-	const [notice, setNotice] = useState('')
-	const [showPassword, setShowPassword] = useState(false)
-	const [resendCountdown, setResendCountdown] = useState(0)
-	const { rememberPreferred, rememberedUsername } = useCurrentUser()
-	const [hasNavigated, setHasNavigated] = useState(false)
-	const signupPassword = useRef('')
+  const { login, rememberPreferred, rememberedUsername } = useCurrentUser()
+  const [mode, setMode] = useState('signin')
+  const [direction, setDirection] = useState(0)
+  const [values, setValues] = useState({ identifier: rememberedUsername })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(initialAuthError)
+  const [notice, setNotice] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [resendCountdown, setResendCountdown] = useState(0)
+  const [hasNavigated, setHasNavigated] = useState(false)
+  const signupPassword = useRef('')
 
 	const set = (key) => (event) =>
 		setValues((prev) => ({ ...prev, [key]: event.target.value }))
 
-	const changeMode = (next) => {
-		setDirection(MODES.indexOf(next) > MODES.indexOf(mode) ? 1 : -1)
+	const changeMode = (next, forward = true) => {
+		setDirection(forward ? 1 : -1)
 		setMode(next)
 		setHasNavigated(true)
 		setError('')
@@ -58,47 +80,104 @@ export default function Login() {
 	const copy = MODE_COPY[mode]
 	const enterX = direction >= 0 ? '12px' : '-12px'
 
+	const remember = values.remember ?? rememberPreferred
+
+	const goToVerify = () => {
+		setResendCountdown(60)
+		changeMode('verify')
+	}
+
 	const submit = async (event) => {
 		event.preventDefault()
 		setError('')
+		if (mode === 'signin' && !(values.identifier?.trim() && values.password)) {
+			setError('Enter your username/email and password.')
+			return
+		}
+		if (mode === 'signup') {
+			if (!(values.username?.trim() && values.email?.trim() && values.password)) {
+				setError('Fill in username, email and password.')
+				return
+			}
+			if (values.password !== values.confirm) {
+				setError('Passwords do not match.')
+				return
+			}
+		}
+		if ((mode === 'verify' || mode === 'reset') && !/^\d{6}$/.test(values.code ?? '')) {
+			setError('Enter the 6-digit code from the email.')
+			return
+		}
+		if (mode === 'forgot' && !values.email?.trim()) {
+			setError('Enter your email address.')
+			return
+		}
+		if (mode === 'reset') {
+			if ((values.password ?? '').length < 8) {
+				setError('Password must be at least 8 characters.')
+				return
+			}
+			if (values.password !== values.confirm) {
+				setError('Passwords do not match.')
+				return
+			}
+		}
 		setBusy(true)
 		try {
 			if (mode === 'signin') {
-				await signIn({
-					username: values.username ?? rememberedUsername,
-					password: values.password,
-					remember: values.remember ?? rememberPreferred,
-				})
+				const email = values.identifier.trim()
+				await login(email, values.password, remember)
 			} else if (mode === 'signup') {
+				// The password stays in memory only, so verify can sign in.
 				signupPassword.current = values.password
-				await authApi.signup({
-					username: values.username,
-					displayName: values.displayName,
-					email: values.email,
-					password: values.password,
-				})
-				setValues((prev) => ({ ...prev, email: values.email }))
-				changeMode('verify')
+				await authApi.register(values.username.trim(), values.email.trim(), values.password)
+				goToVerify()
 			} else if (mode === 'verify') {
-				await signUpAndVerify({
-					username: values.username,
-					displayName: values.displayName,
-					email: values.email,
-					password: signupPassword.current || values.password,
-					code: values.code,
-				})
+				await authApi.verifyEmail(values.email, values.code)
+				await login(values.email, signupPassword.current || values.password, remember)
 			} else if (mode === 'forgot') {
-				const result = await authApi.forgotPassword({ email: values.email })
-				setNotice(`Reset code sent to ${result.sentTo ?? values.email}.`)
-				setValues((prev) => ({ ...prev, email: values.email }))
+				const result = await authApi.forgotPassword(values.email.trim())
+				setValues((prev) => ({ ...prev, password: '', confirm: '' }))
+				setResendCountdown(60)
+				setNotice(result.message ?? 'If that email has an account, we sent a code to it.')
 				changeMode('reset')
 			} else if (mode === 'reset') {
-				await authApi.resetPassword({ email: values.email, code: values.code, password: values.password })
-				setNotice('Password updated. You can sign in now.')
-				changeMode('signin')
+				await authApi.resetPassword(values.email, values.code, values.password)
+				setValues((prev) => ({ ...prev, identifier: values.email, password: '', confirm: '' }))
+				setNotice('Password changed. Sign in with your new password.')
+				changeMode('signin', false)
 			}
 		} catch (err) {
-			setError(friendlyError(err, 'Something went wrong. Please try again.'))
+			const detail = err?.response?.data?.detail
+			if (
+				mode === 'signin' &&
+				err?.response?.status === 403 &&
+				detail?.code === 'email_not_verified'
+			) {
+				// The server already mailed a new code.
+				setValues((prev) => ({
+					...prev,
+					identifier: detail.email ?? values.identifier,
+				}))
+				goToVerify()
+				return
+			}
+			setError(errorText(err))
+		} finally {
+			setBusy(false)
+		}
+	}
+
+	const resendCode = async () => {
+		setBusy(true)
+		setError('')
+		try {
+			if (mode === 'reset') await authApi.forgotPassword(values.email)
+			else await authApi.resendCode(values.email)
+			setResendCountdown(60)
+			setNotice('A new code is on its way.')
+		} catch (err) {
+			setError(errorText(err))
 		} finally {
 			setBusy(false)
 		}
@@ -137,32 +216,46 @@ export default function Login() {
 
 					{animated(
 						<div>
-							<div className="mb-1 flex items-baseline justify-between gap-4">
-								<h1 className="font-display text-[22px] font-extrabold text-ink">{copy.title}</h1>
-								{mode === 'signin' && (
-									<button
-										type="button"
-										onClick={() => changeMode('forgot')}
-										className="text-xs font-bold text-blue underline underline-offset-2"
-									>
-										Forgot password?
-									</button>
+						<div className="mb-1 flex items-baseline justify-between gap-4">
+							<h1 className="font-display text-[22px] font-extrabold text-ink">{copy.title}</h1>
+						</div>
+							<p className="mb-6 text-[13px] leading-[1.55] text-muted">
+								{mode === 'verify' ? (
+									<>
+										We sent a 6-digit code to <span className="font-bold text-ink">{values.email}</span>. {copy.subtitle}
+									</>
+								) : (
+									copy.subtitle
 								)}
-							</div>
-							<p className="mb-6 text-[13px] leading-[1.55] text-muted">{copy.subtitle}</p>
+							</p>
 
 							{mode === 'signin' && (
 								<div className="mb-5 inline-flex gap-1 rounded-lg bg-paper p-1">
-									<ModeTab active={mode === 'signin'} onClick={() => changeMode('signin')}>Sign in</ModeTab>
-									<ModeTab active={mode === 'signup'} onClick={() => changeMode('signup')}>Create account</ModeTab>
+									<ModeTab active onClick={() => changeMode('signin')}>Sign in</ModeTab>
+									<ModeTab onClick={() => changeMode('signup')}>Create account</ModeTab>
 								</div>
 							)}
 
 							<form onSubmit={submit} noValidate className="grid gap-4">
 								{mode === 'signin' && (
 									<>
-										<LoginField label="Username or email" value={values.username ?? rememberedUsername} onChange={set('username')} autoComplete="username" />
-										<LoginField label="Password" type={showPassword ? 'text' : 'password'} value={values.password} onChange={set('password')} autoComplete="current-password" toggle={() => setShowPassword((v) => !v)} toggleShown={showPassword} />
+										<LoginField label="Username or email" value={values.identifier} onChange={set('identifier')} autoComplete="username" />
+										<div className="grid gap-1.5">
+											<LoginField label="Password" type={showPassword ? 'text' : 'password'} value={values.password} onChange={set('password')} autoComplete="current-password" toggle={() => setShowPassword((v) => !v)} toggleShown={showPassword} />
+											<button
+												type="button"
+												onClick={() => {
+													// Copy the identifier into the email field when it is one.
+													if ((values.identifier ?? '').includes('@')) {
+														setValues((prev) => ({ ...prev, email: prev.identifier }))
+													}
+													changeMode('forgot')
+												}}
+												className="-mt-1 justify-self-start text-xs font-bold text-blue underline underline-offset-2"
+											>
+												Forgot password?
+											</button>
+										</div>
 										<label className="flex items-start gap-2.5 text-xs text-muted">
 											<input
 												type="checkbox"
@@ -171,9 +264,9 @@ export default function Login() {
 												onChange={(event) => setValues((prev) => ({ ...prev, remember: event.target.checked }))}
 											/>
 											<span>
-												Remember me on this device.
+												Stay signed in after closing the browser, up to 60 days.
 												<br />
-												<span className="text-[11px]">Only this choice is kept, never your password.</span>
+												<span className="text-[11px]">Leave it off on shared computers. Only this choice is kept, never your password.</span>
 											</span>
 										</label>
 									</>
@@ -181,18 +274,15 @@ export default function Login() {
 
 								{mode === 'signup' && (
 									<>
-										<LoginField label="Display name" value={values.displayName} onChange={set('displayName')} hint="Shown to your team." autoComplete="name" />
-										<LoginField label="Username" value={values.username} onChange={set('username')} hint="Letters and numbers, no spaces." autoComplete="username" />
+										<LoginField label="Username" value={values.username} onChange={set('username')} hint="Letters, numbers, dots and underscores." autoComplete="username" />
 										<LoginField label="Email" type="email" value={values.email} onChange={set('email')} autoComplete="email" />
 										<LoginField label="Password" type={showPassword ? 'text' : 'password'} value={values.password} onChange={set('password')} hint="At least 8 characters." toggle={() => setShowPassword((v) => !v)} toggleShown={showPassword} autoComplete="new-password" />
+										<LoginField label="Confirm password" type="password" value={values.confirm} onChange={set('confirm')} autoComplete="new-password" />
 									</>
 								)}
 
-								{mode === 'verify' && (
+								{(mode === 'verify' || mode === 'reset') && (
 									<>
-										<p className="text-[13px] text-muted">
-											Enter the code for <span className="font-bold text-ink">{values.email}</span>.
-										</p>
 										<input
 											type="text"
 											inputMode="numeric"
@@ -206,11 +296,8 @@ export default function Login() {
 										/>
 										<button
 											type="button"
-											disabled={resendCountdown > 0}
-											onClick={() => {
-												setResendCountdown(60)
-												setNotice('A new code is on its way.')
-											}}
+											disabled={resendCountdown > 0 || busy}
+											onClick={resendCode}
 											className="text-xs font-bold text-blue disabled:text-muted"
 										>
 											{resendCountdown > 0 ? `Resend code in ${resendCountdown}s` : 'Resend code'}
@@ -224,8 +311,8 @@ export default function Login() {
 
 								{mode === 'reset' && (
 									<>
-										<LoginField label="Code" value={values.code} onChange={set('code')} hint="The 6 digits we emailed you." />
-										<LoginField label="New password" type={showPassword ? 'text' : 'password'} value={values.password} onChange={set('password')} toggle={() => setShowPassword((v) => !v)} toggleShown={showPassword} autoComplete="new-password" />
+										<LoginField label="New password" type={showPassword ? 'text' : 'password'} value={values.password} onChange={set('password')} hint="At least 8 characters." toggle={() => setShowPassword((v) => !v)} toggleShown={showPassword} autoComplete="new-password" />
+										<LoginField label="Confirm password" type="password" value={values.confirm} onChange={set('confirm')} autoComplete="new-password" />
 									</>
 								)}
 
@@ -247,7 +334,7 @@ export default function Login() {
 											<span className="h-px flex-1 bg-line" />
 										</div>
 										<a
-											href="/api/auth/google"
+											href={authApi.googleUrl(remember)}
 											className="inline-flex min-h-10.5 w-full items-center justify-center gap-2 rounded-lg border border-line bg-white px-3.75 text-[13px] font-bold text-ink transition-[transform,background-color] duration-200 ease-out hover:-translate-y-0.25 hover:bg-paper"
 										>
 											<GoogleG size={16} />
@@ -256,8 +343,8 @@ export default function Login() {
 									</>
 								)}
 
-								{mode !== 'signin' && mode !== 'verify' && (
-									<button type="button" onClick={() => changeMode('signin')} className="text-xs font-bold text-blue underline underline-offset-2">
+								{mode !== 'signin' && (
+									<button type="button" onClick={() => changeMode('signin', false)} className="text-xs font-bold text-blue underline underline-offset-2">
 										Back to sign in
 									</button>
 								)}

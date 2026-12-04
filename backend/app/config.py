@@ -22,6 +22,10 @@ MONGODB_DATABASE_NAME = _env("MONGODB_DATABASE_NAME", "ilmutreasurer")
 # main database when not configured (single-instance deployments).
 HISTORY_DATABASE_NAME = _env("HISTORY_DATABASE_NAME")
 
+# Database holding agent export file records (ai.exportFiles). Falls back
+# to the history database when not configured.
+AI_DATABASE_NAME = _env("AI_DATABASE_NAME")
+
 SUPABASE_URL = _env("SUPABASE_URL")
 SUPABASE_SERVICE_KEY = _env("SUPABASE_SECRET_KEY")
 

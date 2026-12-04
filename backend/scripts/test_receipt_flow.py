@@ -113,7 +113,8 @@ class _FakeDrive:
         raise RuntimeError("no such drive file")
 
 
-from app.services.users import issue_session
+from scripts._auth_stub import install as install_auth_stub
+install_auth_stub(app)
 
 # Patch drive resolution so run_for_org uses our fake service.
 import app.services.google.drive_tokens as drive_tokens
@@ -135,8 +136,8 @@ def check(label, condition, extra=""):
 
 
 with TestClient(app) as client:
-    A = {"session": issue_session(OWNER)}
-    B = {"session": issue_session(OTHER)}
+    A = {"sb_access": OWNER}
+    B = {"sb_access": OTHER}
 
     org = client.post(
         "/api/organizations", json={"orgName": "Receipts Org", "ownerId": "x"}, cookies=A

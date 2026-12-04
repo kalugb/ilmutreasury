@@ -14,7 +14,7 @@ from app.main import app
 from app.services import crypto
 from app.services.google import drive_tokens, google_connect
 from app.services.mongodb.mongodb_ops import MongoService
-from app.services.users import issue_session
+from scripts._auth_stub import install as install_auth_stub
 
 mongo = MongoService()
 mongo.connect()
@@ -27,8 +27,10 @@ db.user.insert_one(
     {"userKey": TEST_KEY, "username": "drive_test", "displayName": "Drive Test"}
 )
 
+install_auth_stub(app)
+
 with TestClient(app) as client:
-    CK = {"session": issue_session(TEST_KEY)}
+    CK = {"sb_access": TEST_KEY}
     ANON = {}
 
     # ---- crypto round-trip -------------------------------------------------

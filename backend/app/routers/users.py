@@ -7,7 +7,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from app.services.google import drive_tokens
 from app.services.google import google_connect
-from app.services.users import get_current_user, SESSION_COOKIE
+from app.services.users import get_current_user
 
 logger = logging.getLogger(__name__)
 
