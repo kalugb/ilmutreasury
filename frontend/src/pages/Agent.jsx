@@ -8,6 +8,7 @@ import { ConfirmModal } from '../components/Modal.jsx'
 import { useCurrentUser } from '../context/AuthContext.jsx'
 import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import * as agentApi from '../api/agent.js'
+import { agentFileUrl } from '../api/agent.js'
 
 // Full-height chat: session rail on the left, messages + composer on
 // the right. Assistant replies stream token by token (doc 7.8).
@@ -21,7 +22,6 @@ export default function Agent() {
 	const [draft, setDraft] = useState('')
 	const [streaming, setStreaming] = useState(false)
 	const [streamText, setStreamText] = useState('')
-	const [streamFile, setStreamFile] = useState(null)
 	const [attachments, setAttachments] = useState([])
 	const [failed, setFailed] = useState(false)
 	const [confirmDelete, setConfirmDelete] = useState(null)
@@ -45,7 +45,7 @@ export default function Agent() {
 
 	useEffect(() => {
 		scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight })
-	}, [messages, streamText, streamFile])
+	}, [messages, streamText])
 
 	const newChat = async () => {
 		try {
@@ -67,7 +67,6 @@ export default function Agent() {
 		setMessages((list) => [...list, userMessage])
 		setStreaming(true)
 		setStreamText('')
-		setStreamFile(null)
 		setFailed(false)
 
 		let conversationId = activeId
@@ -91,13 +90,11 @@ export default function Agent() {
 				assembled += token
 				setStreamText(assembled)
 			},
-			onFile: (file) => setStreamFile(file),
-			onDone: () => {
+			onDone: (files) => {
 				setMessages((list) => [
 					...list,
-					{ id: `assistant_${Date.now()}`, role: 'assistant', text: assembled, file: streamFile },
+					{ id: `assistant_${Date.now()}`, role: 'assistant', text: assembled, files: files || [] },
 				])
-				setStreamFile(null)
 				setStreamText('')
 				setStreaming(false)
 				setConversations((list) =>
@@ -129,8 +126,8 @@ export default function Agent() {
 				assembled += token
 				setStreamText(assembled)
 			},
-			onDone: () => {
-				setMessages((list) => [...list, { id: `assistant_${Date.now()}`, role: 'assistant', text: assembled }])
+			onDone: (files) => {
+				setMessages((list) => [...list, { id: `assistant_${Date.now()}`, role: 'assistant', text: assembled, files: files || [] }])
 				setStreamText('')
 				setStreaming(false)
 			},
@@ -238,9 +235,9 @@ export default function Agent() {
 									<div className="max-w-[78%]">
 										{message.attachments?.length > 0 && (
 											<div className="mb-2 flex flex-wrap justify-end gap-1.5">
-												{message.attachments.map((attachment) => (
-													<FileChip key={attachment.name} attachment={attachment} />
-												))}
+													{message.attachments.map((attachment) => (
+														<AttachmentChip key={attachment.name} attachment={attachment} />
+													))}
 											</div>
 										)}
 										<div className="rounded-[20px] rounded-br-md bg-blue px-4 py-2.5 text-[14px] leading-6 text-white">
@@ -256,10 +253,16 @@ export default function Agent() {
 									<div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brown text-white">
 										<Icon name="assistant" size={15} />
 									</div>
-									<div className="min-w-0 flex-1">
-										<Markdown>{message.text}</Markdown>
-										{message.file && <FileChip attachment={message.file} downloadable />}
-									</div>
+										<div className="min-w-0 flex-1">
+											<Markdown>{message.text}</Markdown>
+											{message.files?.length > 0 && (
+												<div className="mt-2 flex flex-wrap gap-1.5">
+													{message.files.map((file) => (
+														<FileChip key={file.id} attachment={file} />
+													))}
+												</div>
+											)}
+										</div>
 								</div>
 							),
 						)}
@@ -437,18 +440,47 @@ function Markdown({ children }) {
 	)
 }
 
-function FileChip({ attachment, downloadable = false }) {
-	const sizeKb = attachment.size ? `${Math.round(attachment.size / 1024)} KB` : ''
+// Attachment preview chip on user messages (local files, doc 15 §6
+// keeps these display-only).
+function AttachmentChip({ attachment }) {
 	return (
 		<div className="inline-flex items-center gap-2.5 rounded-lg border border-line bg-white px-3 py-2">
-			<span className="rounded-md bg-green-soft px-1.75 py-1 text-[10px] font-bold text-green">XLSX</span>
 			<div className="min-w-0">
 				<p className="truncate text-[12px] font-bold text-ink">{attachment.name}</p>
-				<p className="text-[11px] text-muted">{sizeKb} · AI-made, check before use</p>
+				{attachment.size > 0 && (
+					<p className="text-[11px] text-muted">{formatFileSize(attachment.size)}</p>
+				)}
 			</div>
-			{downloadable && (
-				<button type="button" className={`${rowButton} border-blue-soft bg-blue-soft text-blue`}>Download</button>
-			)}
 		</div>
 	)
+}
+
+// Export-file chip under an assistant reply (doc 15 §1.3): green XLSX
+// badge, name, size, AI-made note for model-written tables, blue
+// Download link. Same-origin link so the session cookie authorizes
+// the download.
+function FileChip({ attachment }) {
+	return (
+		<a
+			href={agentFileUrl(attachment.id)}
+			download={attachment.name}
+			className="inline-flex items-center gap-2.5 rounded-lg border border-line bg-white px-3 py-2 transition-colors hover:bg-paper"
+		>
+			<span className="rounded-md bg-green-soft px-1.75 py-1 text-[10px] font-bold text-green">XLSX</span>
+			<div className="min-w-0">
+				<p className="max-w-50 truncate text-[12px] font-bold text-ink">{attachment.name}</p>
+				<p className="text-[11px] text-muted">
+					{formatFileSize(attachment.size)}
+					{attachment.kind === 'ai' ? ' · AI-made, check before use' : ''}
+				</p>
+			</div>
+			<span className={`${rowButton} border-blue-soft bg-blue-soft text-blue`}>Download</span>
+		</a>
+	)
+}
+
+function formatFileSize(bytes) {
+	if (!bytes && bytes !== 0) return ''
+	if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+	return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }

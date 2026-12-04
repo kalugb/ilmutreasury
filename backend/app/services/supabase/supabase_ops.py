@@ -9,6 +9,7 @@ logger = logging.getLogger(__name__)
 
 RECEIPTS_BUCKET = "receipts"
 CASH_IN_BUCKET = "cashInImage"
+EXPORTS_BUCKET = "agentExports"
 
 _client = None
 
@@ -97,3 +98,71 @@ async def download_cashin_image(storage_path: str) -> bytes:
     return await asyncio.get_running_loop().run_in_executor(
         None, _download_sync, CASH_IN_BUCKET, storage_path
     )
+
+
+async def upload_export(
+    storage_path: str, data: bytes, content_type: str
+) -> None:
+    await asyncio.get_running_loop().run_in_executor(
+        None, _upload_sync, EXPORTS_BUCKET, storage_path, data, content_type
+    )
+
+
+async def download_export(storage_path: str) -> bytes:
+    return await asyncio.get_running_loop().run_in_executor(
+        None, _download_sync, EXPORTS_BUCKET, storage_path
+    )
+
+
+async def delete_exports(storage_paths: list[str]) -> bool:
+    if not storage_paths:
+        return True
+    return await asyncio.get_running_loop().run_in_executor(
+        None, _delete_many_sync, EXPORTS_BUCKET, storage_paths
+    )
+
+
+def _delete_many_sync(bucket: str, paths: list[str]) -> bool:
+    client = _get_client()
+    if client is None:
+        logger.warning("Supabase is not configured; skipping delete of %s", paths)
+        return False
+    ok = True
+    for path in paths:
+        if not _delete_sync(bucket, path):
+            ok = False
+    return ok
+
+
+def ensure_exports_bucket() -> bool:
+    """Create the private agentExports bucket if it is missing.
+
+    Best effort: returns False (never raises) when Supabase is not
+    configured or the check/create fails, so a missing bucket only
+    means uploads fail with a clear log until Supabase is reachable.
+    """
+    client = _get_client()
+    if client is None:
+        logger.warning(
+            "Supabase is not configured; cannot ensure bucket %s",
+            EXPORTS_BUCKET,
+        )
+        return False
+    try:
+        buckets = client.storage.list_buckets()
+        if any(getattr(b, "name", None) == EXPORTS_BUCKET for b in buckets):
+            return True
+    except Exception:
+        logger.exception("Could not list Supabase buckets")
+        return False
+    try:
+        client.storage.create_bucket(
+            EXPORTS_BUCKET, options={"public": False}
+        )
+        logger.info("Created private Supabase bucket %s", EXPORTS_BUCKET)
+        return True
+    except Exception:
+        # A concurrent create racing us is fine; anything else means
+        # uploads will fail and be reported per-file.
+        logger.exception("Could not create bucket %s", EXPORTS_BUCKET)
+        return False

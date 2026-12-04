@@ -68,6 +68,27 @@ async def lifespan(app: FastAPI):
             logging.getLogger(__name__).exception(
                 "Could not create the reimbursement receipt-link index"
             )
+        # Doc 15: ensure the private agentExports bucket exists (best
+        # effort — a missing bucket only breaks uploads) …
+        try:
+            from app.services.supabase import supabase_ops
+
+            await run_in_threadpool(supabase_ops.ensure_exports_bucket)
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not ensure the agentExports bucket"
+            )
+        # … and sweep export files older than 30 days (startup only).
+        try:
+            from app.routers.agent import sweep_expired_exports
+
+            await run_in_threadpool(
+                sweep_expired_exports, mongo_service.history_db
+            )
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not sweep expired export files"
+            )
     app.state.mongo = mongo_service
     app.state.history_mongo = mongo_service.history_db
     yield

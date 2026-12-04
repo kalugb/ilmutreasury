@@ -29,17 +29,58 @@ SYSTEM_PROMPT = (
     "have no data for the current organization, say so plainly."
 )
 
+# Agent-chat system prompt with the excel tool rules (doc 15).
+AGENT_SYSTEM_PROMPT = (
+    SYSTEM_PROMPT
+    + " When the user asks for a spreadsheet, Excel, xlsx, download or "
+    "export, first call load_skill(\"excel\") and follow its guidance. "
+    "Use generate_report for any real figures from the user's data, and "
+    "generate_spreadsheet only for tables you write yourself."
+)
+
+# Safety cap on tool-call rounds per user message.
+MAX_TOOL_ROUNDS = 6
+
 
 async def stream_chat_completion(messages: list[dict]) -> AsyncIterator[str]:
     """Yield assistant reply chunks, raising on transport/API errors."""
+    async for event in stream_agent_reply(
+        messages, tools=None, system_prompt=SYSTEM_PROMPT
+    ):
+        if "token" in event:
+            yield event["token"]
+
+
+async def stream_agent_reply(
+    messages: list[dict],
+    tools: list[dict] | None = None,
+    system_prompt: str = AGENT_SYSTEM_PROMPT,
+) -> AsyncIterator[dict]:
+    """Stream one agent-chat completion round.
+
+    Yields ``{"token": str}`` for content deltas. When the model asks
+    for tool calls, the (assembled) calls are yielded as
+    ``{"tool_calls": [{"id", "name", "arguments"}]}`` and the stream
+    ends — the caller executes them, appends the assistant tool_calls
+    message plus the tool result messages, and re-invokes. The tool-
+    call fragments arrive split across many stream chunks, so argument
+    strings must be re-assembled by index before use.
+    """
     if not GROQ_API_KEY:
         raise RuntimeError("LLM API key is not configured")
     payload = {
         "model": GROQ_MODEL,
         "stream": True,
-        "messages": [{"role": "system", "content": SYSTEM_PROMPT}, *messages],
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            *messages,
+        ],
     }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = "auto"
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
+    tool_fragments: dict[int, dict] = {}
     async with httpx.AsyncClient(timeout=90) as client:
         async with client.stream(
             "POST", GROQ_CHAT_URL, json=payload, headers=headers
@@ -50,15 +91,41 @@ async def stream_chat_completion(messages: list[dict]) -> AsyncIterator[str]:
                     continue
                 data = line.removeprefix("data:").strip()
                 if data == "[DONE]":
-                    return
-                # Extract the delta text; non-content chunks are skipped.
+                    break
                 try:
                     chunk = json.loads(data)
-                    delta = chunk["choices"][0]["delta"].get("content")
-                except (ValueError, KeyError, IndexError):
+                except ValueError:
                     continue
-                if delta:
-                    yield delta
+                try:
+                    choice = chunk["choices"][0]
+                except (KeyError, IndexError):
+                    continue
+                delta = choice.get("delta") or {}
+                content = delta.get("content")
+                if content:
+                    yield {"token": content}
+                for call in delta.get("tool_calls") or []:
+                    index = call.get("index", 0)
+                    fragment = tool_fragments.setdefault(
+                        index, {"id": None, "name": None, "arguments": ""}
+                    )
+                    if call.get("id"):
+                        fragment["id"] = call["id"]
+                    function = call.get("function") or {}
+                    if function.get("name"):
+                        fragment["name"] = function["name"]
+                    if function.get("arguments"):
+                        fragment["arguments"] += function["arguments"]
+    if tool_fragments:
+        calls = [
+            {
+                "id": fragment.get("id") or f"call_{index}",
+                "name": fragment.get("name") or "",
+                "arguments": fragment.get("arguments") or "",
+            }
+            for index, fragment in sorted(tool_fragments.items())
+        ]
+        yield {"tool_calls": calls}
 
 
 SCAN_SYSTEM_PROMPT = (

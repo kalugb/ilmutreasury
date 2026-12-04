@@ -1,19 +1,25 @@
 """Agent chat: conversations in MongoDB, assistant replies streamed from
-the LLM over SSE."""
+the LLM over SSE. Excel exports (doc 15) are built by agent tools,
+uploaded to Supabase after the run and attached to the assistant turn."""
 
 import json
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from bson import ObjectId
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import StreamingResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from app.services import llm
 from app.services.ai import history as ai_history
-from app.services.llm import stream_chat_completion
+from app.services.ai.excel import XLSX_MIME
+from app.services.ai.tools import excel_tools
+from app.services.llm import MAX_TOOL_ROUNDS, stream_agent_reply
+from app.services.supabase import supabase_ops
 from app.services.users import current_owner_id
 
 logger = logging.getLogger(__name__)
@@ -22,6 +28,9 @@ router = APIRouter(prefix="/api", tags=["agent"])
 
 CONVERSATIONS_COLLECTION = "conversations"
 HISTORY_WINDOW = 30  # messages sent to the LLM per turn
+EXPORTS_COLLECTION = "ai.exportFiles"
+EXPORT_DAYS = 30
+FILE_NOTE = "_Note: {n} spreadsheet(s) could not be saved. Ask again to retry._"
 
 
 class CreateConversationRequest(BaseModel):
@@ -125,6 +134,109 @@ async def delete_conversation(
     mongo = _mongo(request)
     doc = await _verify_conversation_owner(mongo, conversation_id, owner_id)
     await mongo.delete(CONVERSATIONS_COLLECTION, {"_id": doc["_id"]})
+    # Doc 15 §5.5: cascade the conversation's export files (records
+    # first, then best-effort the stored objects — a stray private
+    # file is harmless).
+    history_db = request.app.state.history_mongo
+    if history_db is not None:
+        try:
+            records = await run_in_threadpool(
+                lambda: list(
+                    history_db[EXPORTS_COLLECTION].find(
+                        {"conversationId": doc["_id"]}
+                    )
+                )
+            )
+            await run_in_threadpool(
+                lambda: history_db[EXPORTS_COLLECTION].delete_many(
+                    {"conversationId": doc["_id"]}
+                )
+            )
+            await supabase_ops.delete_exports(
+                [r.get("storagePath") for r in records if r.get("storagePath")]
+            )
+        except Exception:
+            logger.exception("Could not cascade export files on delete")
+
+
+async def _store_files(
+    mongo, history_db, owner_id: str, org_id, conversation_oid, made: list[dict]
+) -> tuple[list[dict], int]:
+    """Upload each built workbook and record it (doc 15 §5.3).
+
+    Upload first, then insert the record, so a record never points at
+    a missing file. Per-file failures are counted and reported to the
+    user as a note on the reply; the turn still succeeds.
+    """
+    saved: list[dict] = []
+    failed = 0
+    if history_db is None:
+        failed = len(made)
+    else:
+        for item in made:
+            file_oid = ObjectId()
+            path = f"{owner_id}/{file_oid}.xlsx"
+            try:
+                await supabase_ops.upload_export(path, item["data"], XLSX_MIME)
+                record = {
+                    "_id": file_oid,
+                    "userId": owner_id,
+                    "orgId": org_id or None,
+                    "conversationId": conversation_oid,
+                    "name": item["name"],
+                    "storagePath": path,
+                    "size": len(item["data"]),
+                    "kind": item["kind"],
+                    "createdAt": datetime.now(timezone.utc),
+                }
+                await run_in_threadpool(
+                    lambda: history_db[EXPORTS_COLLECTION].insert_one(record)
+                )
+                saved.append(
+                    {
+                        "id": str(file_oid),
+                        "name": item["name"],
+                        "size": len(item["data"]),
+                        "kind": item["kind"],
+                    }
+                )
+            except Exception:
+                failed += 1
+                logger.exception("Could not save export %s", item["name"])
+    return saved, failed
+
+
+async def _run_tool_calls(ctx: dict, calls: list[dict]) -> list[dict]:
+    """Execute the model's tool calls, returning tool-result messages."""
+    results = []
+    for call in calls:
+        name = call.get("name") or ""
+        handler = excel_tools.TOOL_HANDLERS.get(name)
+        if handler is None:
+            output = f"No tool named '{name}' is available."
+        else:
+            try:
+                args = json.loads(call.get("arguments") or "{}")
+            except ValueError:
+                args = None
+            if args is None or not isinstance(args, dict):
+                output = "Invalid tool arguments; call again with valid JSON."
+            else:
+                try:
+                    output = await handler(ctx, args)
+                    if not isinstance(output, str):
+                        output = json.dumps(output)
+                except Exception:
+                    logger.exception("Tool %s failed", name)
+                    output = "The tool failed; tell the user and stop."
+        results.append(
+            {
+                "role": "tool",
+                "tool_call_id": call.get("id") or "call_0",
+                "content": output,
+            }
+        )
+    return results
 
 
 @router.post("/conversations/{conversation_id}/messages")
@@ -170,19 +282,79 @@ async def post_message(
 
     async def event_stream():
         assembled = []
+        org_id = doc.get("orgId") or ""
+        ctx = {
+            "owner_id": owner_id,
+            "org_id": org_id,
+            "mongo": mongo,
+            "files": [],
+            "skills_loaded": set(),
+        }
+        pending_calls: list[dict] = []
         try:
-            async for delta in stream_chat_completion(llm_messages):
-                assembled.append(delta)
-                yield f"data: {json.dumps({'token': delta})}\n\n"
+            for round_index in range(MAX_TOOL_ROUNDS):
+                use_tools = excel_tools.TOOL_SPECS
+                async for event in stream_agent_reply(llm_messages, use_tools):
+                    if "token" in event:
+                        assembled.append(event["token"])
+                        yield f"data: {json.dumps({'token': event['token']})}\n\n"
+                    elif "tool_calls" in event:
+                        pending_calls = event["tool_calls"]
+                if not pending_calls:
+                    break
+                # Feed the model's tool request + results back for the
+                # next round (arguments stay a raw JSON string).
+                llm_messages.append(
+                    {
+                        "role": "assistant",
+                        "content": "".join(assembled) or None,
+                        "tool_calls": [
+                            {
+                                "id": call["id"],
+                                "type": "function",
+                                "function": {
+                                    "name": call["name"],
+                                    "arguments": call["arguments"],
+                                },
+                            }
+                            for call in pending_calls
+                        ],
+                    }
+                )
+                tool_messages = await _run_tool_calls(ctx, pending_calls)
+                llm_messages.extend(tool_messages)
+                pending_calls = []
+            else:
+                # Too many rounds: force a plain reply without tools.
+                async for event in stream_agent_reply(llm_messages, tools=None):
+                    if "token" in event:
+                        assembled.append(event["token"])
+                        yield f"data: {json.dumps({'token': event['token']})}\n\n"
         except Exception as exc:
             logger.exception("LLM stream failed")
             yield f"data: {json.dumps({'error': str(exc)})}\n\n"
             return
+
+        text = "".join(assembled)
+        files, failed_count = await _store_files(
+            mongo,
+            request.app.state.history_mongo,
+            owner_id,
+            org_id,
+            doc["_id"],
+            ctx["files"],
+        )
+        if failed_count:
+            text = (
+                f"{text}\n\n{FILE_NOTE.format(n=failed_count)}" if text
+                else FILE_NOTE.format(n=failed_count)
+            )
         assistant_message = {
             "id": str(uuid.uuid4()),
             "role": "assistant",
-            "text": "".join(assembled),
+            "text": text,
             "at": datetime.now(timezone.utc),
+            "files": files,
         }
         await mongo.update_one(
             CONVERSATIONS_COLLECTION,
@@ -192,13 +364,93 @@ async def post_message(
                 "$set": {"status": "finished"},
             },
         )
-        yield f"data: {json.dumps({'done': True})}\n\n"
+        yield f"data: {json.dumps({'done': True, 'files': files})}\n\n"
 
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@router.get("/agent/files/{file_id}")
+async def download_export_file(
+    file_id: str,
+    request: Request,
+    owner_id: str = Depends(current_owner_id),
+):
+    history_db = request.app.state.history_mongo
+    if history_db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database not available",
+        )
+    try:
+        oid = ObjectId(file_id)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="File not found"
+        )
+    # Missing and someone else's file return the SAME 404 — no
+    # existence leak.
+    record = await run_in_threadpool(
+        lambda: history_db[EXPORTS_COLLECTION].find_one({"_id": oid})
+    )
+    if record is None or record.get("userId") != owner_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="File not found"
+        )
+    try:
+        data = await supabase_ops.download_export(record["storagePath"])
+    except Exception:
+        logger.exception("Could not download export %s", record.get("name"))
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not fetch the file",
+        )
+    name = record.get("name") or "spreadsheet.xlsx"
+    ascii_name = name.encode("ascii", "replace").decode("ascii")
+    return Response(
+        content=data,
+        media_type=XLSX_MIME,
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_name}"; '
+                f"filename*=UTF-8''{quote(name)}"
+            ),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+def sweep_expired_exports(history_db) -> None:
+    """Delete export records (and their files) older than EXPORT_DAYS.
+
+    Blocking and best effort (doc 15 §5.5): called at startup only; a
+    failure is logged and the files linger until the next start.
+    """
+    if history_db is None:
+        return
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=EXPORT_DAYS)
+        old = list(
+            history_db[EXPORTS_COLLECTION].find({"createdAt": {"$lt": cutoff}})
+        )
+        history_db[EXPORTS_COLLECTION].delete_many(
+            {"createdAt": {"$lt": cutoff}}
+        )
+    except Exception:
+        logger.exception("Could not sweep expired export records")
+        return
+    paths = [r.get("storagePath") for r in old if r.get("storagePath")]
+    if paths:
+        try:
+            supabase_ops._delete_many_sync(
+                supabase_ops.EXPORTS_BUCKET, paths
+            )
+        except Exception:
+            logger.exception("Could not delete expired export files")
 
 
 @router.post("/agent/receipts/scan")

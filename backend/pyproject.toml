@@ -13,6 +13,7 @@ dependencies = [
     "google-auth-oauthlib>=1.5.0",
     "httplib2>=0.32.1",
     "httpx>=0.28.1",
+    "openpyxl>=3.1.5",
     "pillow>=13.0.0",
     "pymongo[srv]>=4.20.2",
     "pypdfium2>=5.15.2",

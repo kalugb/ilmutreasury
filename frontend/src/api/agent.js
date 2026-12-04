@@ -29,8 +29,9 @@ export async function postUserMessage(conversationId, { text }) {
 
 // Sends the user message and streams the assistant reply from the
 // backend's SSE endpoint (token events, then a final done/error event).
-// The backend persists both messages. Returns an abort function for the
-// Stop button.
+// The done event carries the turn's files (doc 15): onDone(files)
+// receives [{ id, name, size, kind }]. The backend persists both
+// messages. Returns an abort function for the Stop button.
 export async function streamAssistantReply(conversationId, { text, onToken, onDone, onError }) {
 	const response = await fetch(`/api/conversations/${conversationId}/messages`, {
 		method: 'POST',
@@ -70,7 +71,7 @@ export async function streamAssistantReply(conversationId, { text, onToken, onDo
 						}
 						if (event.done) {
 							finished = true
-							onDone?.()
+							onDone?.(event.files || [])
 							return
 						}
 					} catch {
@@ -89,6 +90,12 @@ export async function streamAssistantReply(conversationId, { text, onToken, onDo
 		finished = true
 		reader.cancel().catch(() => {})
 	}
+}
+
+// Download URL for an agent export file (doc 15). Same-origin, so the
+// session cookie is sent with the request.
+export function agentFileUrl(fileId) {
+	return `/api/agent/files/${encodeURIComponent(fileId)}`
 }
 
 // Unstored receipt scan used by the upload modal (file is not yet a
