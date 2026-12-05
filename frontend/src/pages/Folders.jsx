@@ -335,11 +335,11 @@ export default function Folders({ goTo }) {
 		)
 	}
 
-	const handleUploadReceipt = async (formData) => {
+	const handleUploadReceipt = async (formData, { silent = false } = {}) => {
 		const created = await receiptsAPI.upload(team.id, formData)
 		const mapped = toReceipt(created)
 		setReceipts((prev) => [mapped, ...(prev ?? [])])
-		toast.show('Receipt uploaded.')
+		if (!silent) toast.show('Receipt uploaded.')
 	}
 
 	const openDeleteConfirm = () => {
@@ -775,17 +775,21 @@ export default function Folders({ goTo }) {
 				</Modal>
 			)}
 
-			{addOpen && team && (
-				<AddReceiptModal
-					open
-					onClose={() => setAddOpen(false)}
-					onUpload={async (formData) => {
-						await handleUploadReceipt(formData)
-						setAddOpen(false)
-					}}
-					scanContext={{ ownerId: selected.ownerId, orgId: selected.id, teamId: team.id }}
-				/>
-			)}
+				{addOpen && team && (
+					<AddReceiptModal
+						open
+						onClose={() => setAddOpen(false)}
+						onUpload={async (formData) => {
+							await handleUploadReceipt(formData, { silent: true })
+						}}
+						onComplete={({ uploaded, failed, attempted }) => {
+							if (uploaded === attempted && uploaded > 0) toast.show('Receipt uploaded.')
+							else if (uploaded > 0) toast.show(`Uploaded ${uploaded} of ${attempted} receipts — ${failed} failed.`)
+							else toast.showError('No receipts were uploaded.')
+						}}
+						scanContext={{ ownerId: selected.ownerId, orgId: selected.id, teamId: team.id }}
+					/>
+				)}
 
 			{amountsOpen && team && (
 				<SetAmountsModal
