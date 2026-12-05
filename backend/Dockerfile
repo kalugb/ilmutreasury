@@ -5,6 +5,9 @@
 # reads google_creds/credentials_web.json at runtime.
 
 FROM python:3.13-slim
+# Patch OS packages so Trivy doesn't flag stale debian CVEs in the
+# base image digest.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /uvx /usr/local/bin/
 

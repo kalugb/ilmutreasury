@@ -58,6 +58,18 @@ jobs:
           ignore-unfixed: true
           exit-code: 1
 
+      - name: Print backend findings to log
+        # Table pass so the CVEs are visible in the job log (the SARIF
+        # pass writes its report only to the file).
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ilmutreasury-backend
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+
       - name: Upload backend results to code scanning
         if: always()
         uses: github/codeql-action/upload-sarif@v4
@@ -90,6 +102,18 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: 1
+
+      - name: Print frontend findings to log
+        # Table pass so the CVEs are visible in the job log (the SARIF
+        # pass writes its report only to the file).
+        if: always()
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: ilmutreasury-frontend
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
 
       - name: Upload frontend results to code scanning
         if: always()
