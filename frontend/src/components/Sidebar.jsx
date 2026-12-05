@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { button } from './button.js'
 import Icon from './Icon.jsx'
 import { ConfirmModal } from './Modal.jsx'
 import { useCurrentUser } from '../context/AuthContext.jsx'
@@ -202,12 +201,6 @@ export default function Sidebar({ page, goTo, onWidthChange }) {
 					You will need to sign in again to access your organizations. Nothing is lost —
 					your receipts, budgets and cash records stay as they are.
 				</p>
-				<div className="mt-4 flex gap-3">
-					<button type="button" className={button.outline} onClick={signOut} autoFocus>
-						<Icon name="logout" size={15} />
-						Sign out now
-					</button>
-				</div>
 			</ConfirmModal>
 		</aside>
 	)
