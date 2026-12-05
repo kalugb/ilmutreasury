@@ -15,7 +15,15 @@ WORKDIR /app
 
 # Dependencies first so source changes don't bust the layer.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project
+# Same layer: install, then drop the ~200 MB uv wheel cache (the venv
+# already holds everything; the cache also carries dist-info dirs
+# Trivy scans).
+RUN uv sync --frozen --no-install-project && rm -rf /root/.cache/uv
+
+# Remove pip: its vendored copies of msgpack/urllib3/setuptools
+# (pip/_vendor, see vendor.txt) carry CVEs Trivy flags, and the image
+# never runs pip — uv installs everything and CMD runs uvicorn.
+RUN python -m pip uninstall pip -y || true
 
 COPY app ./app
 COPY scripts ./scripts
