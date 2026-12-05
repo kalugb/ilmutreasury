@@ -1,12 +1,13 @@
-# Dev infrastructure. Start with: docker compose up -d
-# Redis backs the receipt cache (services/cache.py) and sessions
-# (services/users.py); both fall back to in-process when it's down.
-# It is the ONLY service started by default — the app runs natively
-# (npm dev server on :5173, uvicorn on :8000), so a plain
-# `docker compose up -d` must not bind those ports.
+# Docker stack. Start everything (redis, backend, frontend) with:
+#   docker compose up -d --build
+# The containers bind :8000 (backend) and :5173 (frontend), so stop
+# them (docker compose stop backend frontend) before running the app
+# natively (npm dev server on :5173, uvicorn on :8000).
 #
-# backend + frontend are the fully-containerized alternative, opt-in
-# via `docker compose --profile app up -d`. Both containers read the
+# Redis backs the receipt cache (services/cache.py); it falls back to
+# in-process when it's down.
+#
+# Both app containers read the
 # same keys as backend/.env but from this file's environment blocks:
 #   - MONGODB_URI points at the host's local MongoDB (not
 #     containerized here), reachable via host.docker.internal on
@@ -29,7 +30,6 @@ services:
     restart: unless-stopped
 
   backend:
-    profiles: ["app"]
     build:
       context: ./backend
     environment:
@@ -48,7 +48,6 @@ services:
     restart: unless-stopped
 
   frontend:
-    profiles: ["app"]
     build:
       # Root context so frontend/.dockerignore can exclude
       # node_modules/dist before the build stage copies files.
