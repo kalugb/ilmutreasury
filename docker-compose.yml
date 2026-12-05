@@ -13,7 +13,7 @@
 #     containerized here), reachable via host.docker.internal on
 #     Windows/macOS. mongod must be running.
 #   - MONGODB_DATABASE_NAME and HISTORY_DATABASE_NAME keep the local
-#     db name (ilmutreasurer).
+#     db names (ilmutreasurer / history).
 #   - The rest of the secrets (Supabase, Groq, Google, Brevo) come
 #     from backend/.env via the env_file directive.
 # frontend (nginx) serves the Vite build on :5173 and proxies /api to
@@ -40,7 +40,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       MONGODB_URI: mongodb://host.docker.internal:27017/
       MONGODB_DATABASE_NAME: ilmutreasurer
-      HISTORY_DATABASE_NAME: ilmutreasurer_history
+      HISTORY_DATABASE_NAME: history
     env_file:
       - backend/.env
     ports:
