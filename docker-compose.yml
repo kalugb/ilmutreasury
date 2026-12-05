@@ -32,6 +32,10 @@ services:
   backend:
     build:
       context: ./backend
+    # Explicit name so CI and local builds agree (compose would
+    # otherwise prefix the directory name, which differs between
+    # machines: ilmu-hackathon locally, ilmutreasury in Actions).
+    image: ilmutreasury-backend
     environment:
       REDIS_URL: redis://redis:6379/0
       MONGODB_URI: mongodb://host.docker.internal:27017/
@@ -53,6 +57,7 @@ services:
       # node_modules/dist before the build stage copies files.
       context: .
       dockerfile: frontend/Dockerfile
+    image: ilmutreasury-frontend
     ports:
       - "5173:80"
     depends_on:
