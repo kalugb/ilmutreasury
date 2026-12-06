@@ -2,6 +2,7 @@
 the LLM over SSE. Excel exports (doc 15) are built by agent tools,
 uploaded to Supabase after the run and attached to the assistant turn."""
 
+import base64
 import json
 import logging
 import uuid
@@ -12,7 +13,7 @@ from bson import ObjectId
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.services import llm
 from app.services.ai import history as ai_history
@@ -32,13 +33,37 @@ EXPORTS_COLLECTION = "ai.exportFiles"
 EXPORT_DAYS = 30
 FILE_NOTE = "_Note: {n} spreadsheet(s) could not be saved. Ask again to retry._"
 
+# Chat attachments (doc 15 territory): images go to the multimodal
+# model as image_url blocks; PDFs are converted to Markdown text by
+# markitdown and treated as plain text. Only the current turn's images
+# are sent — earlier turns keep a text placeholder.
+IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp", "image/gif"}
+PDF_MIME = "application/pdf"
+ATTACHMENT_MIMES = IMAGE_MIMES | {PDF_MIME}
+MAX_ATTACHMENTS = 4
+MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+PDF_PLACEHOLDER = '[Attached PDF "{name}" could not be read as text.]'
+IMAGE_PLACEHOLDER = "[image: {name}]"
+PDF_HISTORY_PLACEHOLDER = "[pdf: {name}]"
+
+
+class AttachmentIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    name: str = Field(min_length=1, max_length=200)
+    mime: str
+    data: str  # base64, no data: URL prefix
+
 
 class CreateConversationRequest(BaseModel):
     orgId: str | None = None
 
 
 class PostMessageRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
     text: str
+    attachments: list[AttachmentIn] = []
 
 
 def _to_out(doc: dict, include_messages: bool = False) -> dict:
@@ -239,6 +264,131 @@ async def _run_tool_calls(ctx: dict, calls: list[dict]) -> list[dict]:
     return results
 
 
+def _validate_attachments(items: list[AttachmentIn]) -> None:
+    if len(items) > MAX_ATTACHMENTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"At most {MAX_ATTACHMENTS} attachments are allowed per message",
+        )
+    for item in items:
+        if item.mime not in ATTACHMENT_MIMES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Attachment '{item.name}' has an unsupported type ({item.mime or 'unknown'})",
+            )
+        try:
+            decoded_size = len(base64.b64decode(item.data, validate=True))
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Attachment '{item.name}' is not valid base64",
+            )
+        if decoded_size == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Attachment '{item.name}' is empty",
+            )
+        if decoded_size > MAX_ATTACHMENT_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Attachment '{item.name}' exceeds the 5 MB limit",
+            )
+
+
+def _pdf_to_markdown(name: str, data: bytes) -> str:
+    """Convert PDF bytes to Markdown via markitdown (sync, threadpool)."""
+    import io
+
+    from markitdown import MarkItDown
+
+    try:
+        result = MarkItDown().convert_stream(io.BytesIO(data))
+        text = (result.text_content or "").strip()
+    except Exception:
+        logger.exception("markitdown failed on PDF attachment %s", name)
+        return PDF_PLACEHOLDER.format(name=name)
+    if not text:
+        return PDF_PLACEHOLDER.format(name=name)
+    return (
+        f"--- Attached file: {name} (converted from PDF) ---\n"
+        f"{text}\n--- end of {name} ---"
+    )
+
+
+def _build_llm_messages(
+    history: list[dict], current_message: dict, attachments: list[dict]
+) -> tuple[list[dict], bool]:
+    """Build the LLM message list for one chat turn.
+
+    Returns (messages, has_images). Only the current user message
+    carries image blocks; earlier turns' attachments become text
+    placeholders (bytes are never persisted, so images cannot be
+    re-sent on later turns). PDFs are converted to Markdown text and
+    appended to the current message's content.
+    """
+    llm_messages = []
+    for m in history[:-1]:
+        content = m["text"]
+        for att in m.get("attachments") or []:
+            placeholder = (
+                IMAGE_PLACEHOLDER.format(name=att["name"])
+                if att.get("mime") in IMAGE_MIMES
+                else PDF_HISTORY_PLACEHOLDER.format(name=att["name"])
+            )
+            content = f"{content}\n{placeholder}"
+        llm_messages.append({"role": m["role"], "content": content})
+    llm_messages.append({"role": "user", "content": current_message["text"]})
+
+    images = [a for a in attachments if a["mime"] in IMAGE_MIMES]
+    pdfs = [a for a in attachments if a["mime"] == PDF_MIME]
+    if pdfs:
+        for pdf in pdfs:
+            llm_messages[-1]["content"] = (
+                f"{llm_messages[-1]['content']}\n\n{pdf['text']}"
+            )
+    if images:
+        blocks: list[dict] = [{"type": "text", "text": llm_messages[-1]["content"]}]
+        for img in images:
+            blocks.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:{img['mime']};base64,{img['data']}"},
+                }
+            )
+        llm_messages[-1]["content"] = blocks
+    return llm_messages, bool(images)
+
+
+def _pick_model(has_images: bool) -> str | None:
+    """Text-only turns use the cheaper text model; image turns need the
+    multimodal one. Falls back to GROQ_MODEL when the text model is
+    not configured."""
+    if has_images:
+        return llm.GROQ_MODEL
+    return llm.GROQ_TEXT_ONLY_MODEL or llm.GROQ_MODEL
+
+
+async def _prepare_attachments(items: list[AttachmentIn]) -> list[dict]:
+    """Validate and decode attachments; PDFs become Markdown text."""
+    _validate_attachments(items)
+    prepared = []
+    for item in items:
+        data = base64.b64decode(item.data, validate=True)
+        entry = {
+            "name": item.name,
+            "mime": item.mime,
+            "size": len(data),
+        }
+        if item.mime == PDF_MIME:
+            entry["text"] = await run_in_threadpool(
+                _pdf_to_markdown, item.name, data
+            )
+        else:
+            entry["data"] = base64.b64encode(data).decode("ascii")
+        prepared.append(entry)
+    return prepared
+
+
 @router.post("/conversations/{conversation_id}/messages")
 async def post_message(
     conversation_id: str,
@@ -254,12 +404,19 @@ async def post_message(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Message text cannot be empty",
         )
+    attachments = await _prepare_attachments(payload.attachments)
 
     user_message = {
         "id": str(uuid.uuid4()),
         "role": "user",
         "text": text,
         "at": datetime.now(timezone.utc),
+        # Metadata only — image bytes are sent to the LLM on this turn
+        # alone and never persisted.
+        "attachments": [
+            {"name": a["name"], "mime": a["mime"], "size": a["size"]}
+            for a in attachments
+        ],
     }
     # First user message names the conversation.
     title = doc.get("title") or "New chat"
@@ -275,10 +432,10 @@ async def post_message(
         },
     )
 
-    llm_messages = [
-        {"role": m["role"], "content": m["text"]}
-        for m in history[-HISTORY_WINDOW:]
-    ]
+    llm_messages, has_images = _build_llm_messages(
+        history[-HISTORY_WINDOW:], user_message, attachments
+    )
+    model = _pick_model(has_images)
 
     async def event_stream():
         assembled = []
@@ -294,7 +451,9 @@ async def post_message(
         try:
             for round_index in range(MAX_TOOL_ROUNDS):
                 use_tools = excel_tools.TOOL_SPECS
-                async for event in stream_agent_reply(llm_messages, use_tools):
+                async for event in stream_agent_reply(
+                    llm_messages, use_tools, model=model
+                ):
                     if "token" in event:
                         assembled.append(event["token"])
                         yield f"data: {json.dumps({'token': event['token']})}\n\n"
@@ -326,7 +485,9 @@ async def post_message(
                 pending_calls = []
             else:
                 # Too many rounds: force a plain reply without tools.
-                async for event in stream_agent_reply(llm_messages, tools=None):
+                async for event in stream_agent_reply(
+                    llm_messages, tools=None, model=model
+                ):
                     if "token" in event:
                         assembled.append(event["token"])
                         yield f"data: {json.dumps({'token': event['token']})}\n\n"

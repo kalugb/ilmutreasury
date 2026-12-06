@@ -1,5 +1,14 @@
 import client from './client.js'
 
+function readFileAsBase64(file) {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader()
+		reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
+		reader.onerror = () => reject(reader.error ?? new Error('Could not read file'))
+		reader.readAsDataURL(file)
+	})
+}
+
 export async function listConversations() {
 	const { data } = await client.get('/conversations')
 	return data
@@ -31,13 +40,21 @@ export async function postUserMessage(conversationId, { text }) {
 // backend's SSE endpoint (token events, then a final done/error event).
 // The done event carries the turn's files (doc 15): onDone(files)
 // receives [{ id, name, size, kind }]. The backend persists both
-// messages. Returns an abort function for the Stop button.
-export async function streamAssistantReply(conversationId, { text, onToken, onDone, onError }) {
+// messages. attachments is an array of File objects (images/PDFs) —
+// base64-encoded into the JSON body; the backend routes the turn to
+// the multimodal model when images are present, converts PDFs to
+// text. Returns an abort function for the Stop button.
+export async function streamAssistantReply(conversationId, { text, attachments, onToken, onDone, onError }) {
+	const encoded = await Promise.all((attachments ?? []).map(async (file) => ({
+		name: file.name,
+		mime: file.type,
+		data: await readFileAsBase64(file),
+	})))
 	const response = await fetch(`/api/conversations/${conversationId}/messages`, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		credentials: 'include',
-		body: JSON.stringify({ text }),
+		body: JSON.stringify({ text, attachments: encoded }),
 	})
 	if (!response.ok || !response.body) {
 		onError?.(new Error(`Stream failed with status ${response.status}`))

@@ -10,7 +10,7 @@ __pycache__/
 
 .ilmu
 AGENTS.md
-RAILWAY.md
+EC2.md
 .claude
 credentials_web.json
 .playwright-cli

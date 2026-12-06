@@ -22,6 +22,12 @@ NVIDIA_API_KEY = _env("NVIDIA_NIM_API_KEY")
 NVIDIA_MODEL = _env("NVIDIA_NIM_MODEL", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning")
 NVIDIA_CHAT_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 
+# Agent-chat model split: chat turns without images run on a cheaper
+# text-only model; image turns need the multimodal one. Same split on
+# the NVIDIA fallback side.
+GROQ_TEXT_ONLY_MODEL = _env("GROQ_TEXT_ONLY_MODEL")
+NVIDIA_TEXT_ONLY_MODEL = _env("NVIDIA_NIM_TEXT_ONLY_MODEL")
+
 SYSTEM_PROMPT = (
     "You are AI Treasurer's assistant, a careful helper for a club or "
     "small-organization finance workspace. Answer in GitHub-flavoured "
@@ -45,7 +51,10 @@ MAX_TOOL_ROUNDS = 6
 async def stream_chat_completion(messages: list[dict]) -> AsyncIterator[str]:
     """Yield assistant reply chunks, raising on transport/API errors."""
     async for event in stream_agent_reply(
-        messages, tools=None, system_prompt=SYSTEM_PROMPT
+        messages,
+        tools=None,
+        system_prompt=SYSTEM_PROMPT,
+        model=GROQ_TEXT_ONLY_MODEL,
     ):
         if "token" in event:
             yield event["token"]
@@ -55,6 +64,7 @@ async def stream_agent_reply(
     messages: list[dict],
     tools: list[dict] | None = None,
     system_prompt: str = AGENT_SYSTEM_PROMPT,
+    model: str | None = None,
 ) -> AsyncIterator[dict]:
     """Stream one agent-chat completion round.
 
@@ -65,11 +75,66 @@ async def stream_agent_reply(
     message plus the tool result messages, and re-invokes. The tool-
     call fragments arrive split across many stream chunks, so argument
     strings must be re-assembled by index before use.
+
+    ``model`` selects text-only vs multimodal (the caller decides from
+    the turn's attachments); the default is the multimodal GROQ_MODEL.
+    When the Groq call fails before anything was yielded and a NVIDIA
+    NIM key is configured, the same request is retried against the
+    NVIDIA counterpart model (text-only ↔ text-only).
     """
-    if not GROQ_API_KEY:
+    chosen = model or GROQ_MODEL
+    emitted = False
+    try:
+        async for event in _stream_round(
+            GROQ_API_KEY, GROQ_CHAT_URL, chosen, messages, tools, system_prompt
+        ):
+            emitted = True
+            yield event
+    except Exception:
+        # Mid-stream failures cannot be retried without duplicating the
+        # already-sent output; only retry when nothing was yielded.
+        if emitted or not NVIDIA_API_KEY:
+            raise
+        fallback = _nvidia_counterpart(chosen)
+        if fallback is None:
+            raise
+        logger.warning(
+            "Groq agent stream failed before any output; retrying on "
+            "NVIDIA NIM with %s",
+            fallback,
+            exc_info=True,
+        )
+        async for event in _stream_round(
+            NVIDIA_API_KEY, NVIDIA_CHAT_URL, fallback, messages, tools, system_prompt
+        ):
+            yield event
+
+
+def _nvidia_counterpart(groq_model: str | None) -> str | None:
+    """Map the chosen Groq model to its NVIDIA NIM counterpart."""
+    if groq_model == GROQ_TEXT_ONLY_MODEL:
+        return NVIDIA_TEXT_ONLY_MODEL or NVIDIA_MODEL
+    return NVIDIA_MODEL
+
+
+async def _stream_round(
+    api_key: str | None,
+    url: str,
+    model: str,
+    messages: list[dict],
+    tools: list[dict] | None,
+    system_prompt: str,
+) -> AsyncIterator[dict]:
+    """One streaming round against one provider; no fallback here.
+
+    If this raises before the first yield, the caller may safely retry
+    on another provider; once events have been emitted the caller must
+    not retry (the client would see duplicated output).
+    """
+    if not api_key:
         raise RuntimeError("LLM API key is not configured")
     payload = {
-        "model": GROQ_MODEL,
+        "model": model,
         "stream": True,
         "messages": [
             {"role": "system", "content": system_prompt},
@@ -79,7 +144,7 @@ async def stream_agent_reply(
     if tools:
         payload["tools"] = tools
         payload["tool_choice"] = "auto"
-    headers = {"Authorization": f"Bearer {GROQ_API_KEY}"}
+    headers = {"Authorization": f"Bearer {api_key}"}
     tool_fragments: dict[int, dict] = {}
     async with httpx.AsyncClient(timeout=90) as client:
         async with client.stream(

@@ -13,6 +13,11 @@ import { agentFileUrl } from '../api/agent.js'
 // Full-height chat: session rail on the left, messages + composer on
 // the right. Assistant replies stream token by token (doc 7.8).
 
+const ATTACHMENT_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,application/pdf'
+const ATTACHMENT_MIMES = new Set(ATTACHMENT_ACCEPT.split(','))
+const MAX_ATTACHMENTS = 4
+const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
+
 export default function Agent() {
 	const { user } = useCurrentUser()
 	const selected = useSelectedOrganization()
@@ -23,6 +28,7 @@ export default function Agent() {
 	const [streaming, setStreaming] = useState(false)
 	const [streamText, setStreamText] = useState('')
 	const [attachments, setAttachments] = useState([])
+	const [attachmentError, setAttachmentError] = useState(false)
 	const [failed, setFailed] = useState(false)
 	const [confirmDelete, setConfirmDelete] = useState(null)
 	const stopStreamRef = useRef(null)
@@ -61,9 +67,15 @@ export default function Agent() {
 	const send = async () => {
 		const text = draft.trim()
 		if (!text || streaming) return
+		const files = attachments.map((a) => a.file).filter(Boolean)
+		if (files.some((file) => file.size > MAX_ATTACHMENT_BYTES || !ATTACHMENT_MIMES.has(file.type))) {
+			setAttachmentError(true)
+			return
+		}
 		setDraft('')
-		const userMessage = { id: `local_${Date.now()}`, role: 'user', text, attachments: [...attachments] }
+		const userMessage = { id: `local_${Date.now()}`, role: 'user', text, attachments: attachments.map((a) => ({ name: a.name, size: a.size })) }
 		setAttachments([])
+		setAttachmentError(false)
 		setMessages((list) => [...list, userMessage])
 		setStreaming(true)
 		setStreamText('')
@@ -86,6 +98,7 @@ export default function Agent() {
 		let assembled = ''
 		stopStreamRef.current = await agentApi.streamAssistantReply(conversationId, {
 			text,
+			attachments: files,
 			onToken: (token) => {
 				assembled += token
 				setStreamText(assembled)
@@ -147,11 +160,20 @@ export default function Agent() {
 
 	const onFiles = (event) => {
 		const files = [...(event.target.files ?? [])]
-		setAttachments((prev) => [
-			...prev,
-			...files.map((file) => ({ name: file.name, size: file.size, status: 'ready' })),
-		])
+		const accepted = files.filter((file) => ATTACHMENT_MIMES.has(file.type))
+		const rejected = files.length - accepted.length
+		setAttachments((prev) => {
+			const room = Math.max(0, MAX_ATTACHMENTS - prev.length)
+			const fitting = accepted.slice(0, room)
+			const tooMany = accepted.length - fitting.length
+			if (rejected || tooMany) setAttachmentError(true)
+			return [...prev, ...fitting.map((file) => ({ name: file.name, size: file.size, file }))]
+		})
 		event.target.value = ''
+	}
+
+	const removeAttachment = (index) => {
+		setAttachments((prev) => prev.filter((_, i) => i !== index))
 	}
 
 	const initials = (user?.displayName ?? '?')
@@ -319,19 +341,13 @@ export default function Agent() {
 						<div className="mb-2 flex flex-wrap gap-1.5">
 							{attachments.map((attachment, index) => (
 								<span key={`${attachment.name}-${index}`} className="inline-flex items-center gap-1.5 rounded-full bg-paper px-2.5 py-1 text-[11px] font-bold text-ink">
-									{attachment.status === 'uploading' ? (
-										<Icon name="spinner" size={12} className="animate-spin text-blue" />
-									) : attachment.status === 'error' ? (
-										<span className="size-1.5 rounded-full bg-red-600" />
-									) : (
-										<Icon name="summary" size={12} className="text-blue" />
-									)}
+									<Icon name="summary" size={12} className="text-blue" />
 									{attachment.name}
 									<button
 										type="button"
 										aria-label={`Remove ${attachment.name}`}
 										className="text-muted hover:text-ink"
-										onClick={() => setAttachments((prev) => prev.filter((_, i) => i !== index))}
+										onClick={() => removeAttachment(index)}
 									>
 										<Icon name="close" size={11} />
 									</button>
@@ -339,15 +355,21 @@ export default function Agent() {
 							))}
 						</div>
 					)}
+					{attachmentError && (
+						<p className="mb-2 text-[11px] font-bold text-red-600">
+							Only images (PNG, JPEG, WebP, GIF) and PDFs are allowed — up to 4 files of 5 MB each.
+						</p>
+					)}
 					<div className="flex items-end gap-2.5 rounded-2xl border border-line bg-white p-2 shadow-[0_8px_30px_oklch(30%_0.03_260/0.06)] transition-[border-color] duration-200 ease-out focus-within:border-blue">
-						<label className="shrink-0">
-							<input
-								type="file"
-								multiple
-								onChange={onFiles}
-								className="sr-only"
-								aria-label="Add document"
-							/>
+							<label className="shrink-0">
+								<input
+									type="file"
+									multiple
+									accept={ATTACHMENT_ACCEPT}
+									onChange={onFiles}
+									className="sr-only"
+									aria-label="Add document"
+								/>
 							<span className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-line px-2.5 text-[12px] font-bold text-ink transition-colors hover:bg-paper max-[560px]:px-2">
 								<Icon name="plus" size={14} />
 								<span className="max-[560px]:hidden">Add document</span>
