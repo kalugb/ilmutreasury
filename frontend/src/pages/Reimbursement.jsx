@@ -16,6 +16,10 @@ const STATUS_FILTERS = [
 	{ id: 'Reimbursed', label: 'Reimbursed' },
 ]
 
+// Set before switching to this tab to auto-open the add modal
+// (mirrors the autoEditTeamId pattern used by Folders).
+const AUTO_ADD_KEY = 'autoAddReimbursement'
+
 export default function Reimbursement() {
 	const selected = useSelectedOrganization()
 	const toast = useToast()
@@ -57,6 +61,12 @@ export default function Reimbursement() {
 
 	if (records === null) {
 		return <p className="py-10 text-center text-xs text-muted">Loading reimbursements…</p>
+	}
+
+	// Auto-open the add modal when another tab sent us here to create one.
+	if (sessionStorage.getItem(AUTO_ADD_KEY) === '1') {
+		sessionStorage.removeItem(AUTO_ADD_KEY)
+		if (editing === null) setEditing({})
 	}
 
 	const missingRecords = records.filter((record) => (record.receiptInvolved?.missingReceiptIds ?? []).length > 0)
@@ -291,7 +301,17 @@ export default function Reimbursement() {
 							{visible.length === 0 && (
 								<tr>
 									<td colSpan={selecting ? 8 : 7} className="border-t border-line py-8 text-center text-xs text-muted">
-										{records.length === 0 ? 'No reimbursement records yet.' : 'No matching records.'}
+										{records.length === 0 ? (
+											<span className="grid justify-items-center gap-3">
+												No reimbursement records yet.
+												<button type="button" className={button.primary} onClick={() => setEditing({})}>
+													<Icon name="plus" size={15} />
+													Add reimbursement
+												</button>
+											</span>
+										) : (
+											'No matching records.'
+										)}
 									</td>
 								</tr>
 							)}

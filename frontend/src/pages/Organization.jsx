@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { PageHeader, Panel, PanelHead, CountChip, IconTile, input } from '../components/ui.jsx'
+import { PageHeader, Panel, PanelHead, CountChip, IconTile, input, EmptyState } from '../components/ui.jsx'
 import { button, rowButton } from '../components/button.js'
 import Modal from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
@@ -67,7 +67,18 @@ export default function Organization({ selectedId, onSelect }) {
 						Loading organizations...
 					</div>
 				) : organizations.length === 0 ? (
-					<p className="py-8 text-center text-xs text-muted">No organizations yet</p>
+					<EmptyState
+						icon="grid"
+						title="No organizations yet"
+						hint="Create your first organization to start adding teams, receipts and cash records."
+						action={
+							<button type="button" className={button.primary} onClick={() => setEditing({ mode: 'create' })}>
+								<Icon name="plus" size={15} />
+								Create organization
+							</button>
+						}
+						className="rounded-[14px] border border-dashed border-line"
+					/>
 				) : (
 					<div className="grid">
 						{organizations.map((org) => (

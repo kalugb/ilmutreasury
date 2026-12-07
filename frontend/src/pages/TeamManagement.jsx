@@ -115,6 +115,14 @@ export default function TeamManagement() {
 					icon="users"
 					title={search ? 'No teams match your search.' : 'No teams yet'}
 					hint={search ? 'Try a different search.' : 'Add a team to start budgeting and grouping receipts.'}
+					action={
+						search ? undefined : (
+							<button type="button" className={button.primary} onClick={() => setEditing({ members: [] })}>
+								<Icon name="plus" size={15} />
+								Add team
+							</button>
+						)
+					}
 					className="rounded-[14px] border border-dashed border-line"
 				/>
 			) : (

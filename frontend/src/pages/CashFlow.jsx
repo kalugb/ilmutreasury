@@ -39,7 +39,7 @@ export default function CashFlow() {
 					</button>
 				))}
 			</div>
-			{tab === 'flow' && <CashFlowSummary />}
+			{tab === 'flow' && <CashFlowSummary goToTab={setTab} />}
 			{tab === 'in' && <CashInSection />}
 			{tab === 'reimbursement' && <Reimbursement />}
 		</>

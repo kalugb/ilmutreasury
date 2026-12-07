@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Panel, PanelHead, KpiCard, Pill, th, td, toolbarControl } from './ui.jsx'
 import { button } from './button.js'
+import Icon from './Icon.jsx'
 import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
 import { cashflow } from '../api/cashin.js'
 import { formatMoney } from '../utils/format.js'
@@ -11,7 +12,7 @@ const MORE_PAGE = 20
 // Cash flow summary tab (doc 10 §2.4): balance cards + paginated
 // history from GET /api/cashflow. Filters/sort are client-side over
 // the already-loaded entries, so they only see loaded pages.
-export default function CashFlowSummary() {
+export default function CashFlowSummary({ goToTab }) {
 	const selected = useSelectedOrganization()
 	const [data, setData] = useState(null)
 	const [typeFilter, setTypeFilter] = useState('all')
@@ -159,7 +160,41 @@ export default function CashFlowSummary() {
 							{visible.length === 0 && (
 								<tr>
 									<td colSpan={5} className="border-t border-line py-8 text-center text-xs text-muted">
-										{data.history.length === 0 ? 'No cash flow yet' : 'No matching entries'}
+										{data.history.length === 0 ? (
+											goToTab ? (
+												<span className="grid justify-items-center gap-3">
+													No cash flow yet.
+													<span className="flex flex-wrap justify-center gap-2">
+														<button
+															type="button"
+															className={button.primary}
+															onClick={() => {
+																sessionStorage.setItem('autoAddCashIn', '1')
+																goToTab('in')
+															}}
+														>
+															<Icon name="plus" size={15} />
+															Add cash in
+														</button>
+														<button
+															type="button"
+															className={button.secondary}
+															onClick={() => {
+																sessionStorage.setItem('autoAddReimbursement', '1')
+																goToTab('reimbursement')
+															}}
+														>
+															<Icon name="plus" size={15} />
+															Add reimbursement
+														</button>
+													</span>
+												</span>
+											) : (
+												'No cash flow yet.'
+											)
+										) : (
+											'No matching entries'
+										)}
 									</td>
 								</tr>
 							)}

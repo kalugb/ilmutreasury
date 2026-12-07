@@ -44,7 +44,7 @@ const rowDetail = (entry) => {
 	return 'Nothing found'
 }
 
-export default function AIHistory() {
+export default function AIHistory({ goTo }) {
 	const selected = useSelectedOrganization()
 	const toast = useToast()
 	const [kind, setKind] = useState('all')
@@ -133,6 +133,14 @@ export default function AIHistory() {
 					<EmptyState
 						icon="insight"
 						title="No AI scan usage yet"
+						hint="Scans happen on the Receipts page — open a receipt or use the bulk AI fill there."
+						action={
+							goTo ? (
+								<button type="button" className={button.primary} onClick={() => goTo('folders')}>
+									Go to receipts
+								</button>
+							) : undefined
+						}
 						className="rounded-[14px] border border-dashed border-line"
 					/>
 				) : (

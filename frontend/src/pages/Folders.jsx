@@ -544,6 +544,11 @@ export default function Folders({ goTo }) {
 					icon="folder"
 					title="Create a team to manage receipts"
 					hint="Receipts belong to a team. Create your first team, then sync Drive or upload files."
+					action={
+						<button type="button" className={button.primary} onClick={() => goTo?.('teams')}>
+							Create a team
+						</button>
+					}
 					className="rounded-[14px] border border-dashed border-line"
 				/>
 			) : !team ? null : (
@@ -653,18 +658,30 @@ export default function Folders({ goTo }) {
 							}
 							className="rounded-[14px] border border-dashed border-line"
 						/>
-					) : filtered.length === 0 ? (
-						<EmptyState
-							icon="folder"
-							title={allReceipts.length === 0 ? 'No receipts yet' : 'No matching receipts'}
-							hint={
-								allReceipts.length === 0
-									? 'Sync Google Drive or add a receipt to get started.'
-									: 'The filters removed everything. Clear them to see the receipts again.'
-							}
-							className="rounded-[14px] border border-dashed border-line"
-						/>
-					) : (
+				) : filtered.length === 0 ? (
+					<EmptyState
+						icon="folder"
+						title={allReceipts.length === 0 ? 'No receipts yet' : 'No matching receipts'}
+						hint={
+							allReceipts.length === 0
+								? 'Sync Google Drive or add a receipt to get started.'
+								: 'The filters removed everything. Clear them to see the receipts again.'
+						}
+						action={
+							allReceipts.length === 0 ? (
+								<button type="button" className={button.primary} onClick={() => setAddOpen(true)}>
+									<Icon name="plus" size={15} />
+									Add receipt
+								</button>
+							) : (
+								<button type="button" className={button.outline} onClick={clearFilters}>
+									Clear filters
+								</button>
+							)
+						}
+						className="rounded-[14px] border border-dashed border-line"
+					/>
+				) : (
 						<div className="grid grid-cols-2 gap-4 min-[700px]:grid-cols-3 min-[1050px]:grid-cols-5">
 							{groupView && !selecting
 								? groupReceipts(filtered).map((item) =>

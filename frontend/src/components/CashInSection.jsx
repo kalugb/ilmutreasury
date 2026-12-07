@@ -40,6 +40,13 @@ export default function CashInSection() {
 		return <p className="py-10 text-center text-xs text-muted">Loading cash in…</p>
 	}
 
+	// Auto-open the add modal when another tab sent us here to create one
+	// (mirrors the autoAddReimbursement / autoEditTeamId patterns).
+	if (sessionStorage.getItem('autoAddCashIn') === '1') {
+		sessionStorage.removeItem('autoAddCashIn')
+		if (editing === null) setEditing({})
+	}
+
 	const total = entries.reduce((sum, entry) => sum + entry.amount, 0)
 	const visible = entries
 		.filter((entry) => {
@@ -196,7 +203,17 @@ export default function CashInSection() {
 							{visible.length === 0 && (
 								<tr>
 									<td colSpan={selecting ? 7 : 6} className="border-t border-line py-8 text-center text-xs text-muted">
-										{entries.length === 0 ? 'No cash in records yet.' : 'No matching records.'}
+										{entries.length === 0 ? (
+											<span className="grid justify-items-center gap-3">
+												No cash in records yet.
+												<button type="button" className={button.primary} onClick={() => setEditing({})}>
+													<Icon name="plus" size={15} />
+													Add cash in
+												</button>
+											</span>
+										) : (
+											'No matching records.'
+										)}
 									</td>
 								</tr>
 							)}
