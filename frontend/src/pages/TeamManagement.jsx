@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { PageHeader, Panel, EmptyState, IconTile, input, toolbarControl } from '../components/ui.jsx'
 import { fieldRequired, fieldOptional } from '../components/fieldMarks.jsx'
 import { button, rowButton } from '../components/button.js'
@@ -329,7 +329,10 @@ function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 				</div>
 
 				<label className="grid gap-1.75 text-xs font-bold text-ink">
-					Google Drive folder ID <span className="text-[10px] font-bold tracking-wide text-blue">Optional but recommended</span>
+					<span className="flex items-center gap-1.5">
+						Google Drive folder ID <span className="text-[10px] font-bold tracking-wide text-blue">Optional but recommended</span>
+						<FolderIdHelpIcon />
+					</span>
 					<span className="text-[11px] font-normal text-muted">
 						Receipts synced from this folder are assigned to the team. Find the id in the folder URL, e.g. https://drive.google.com/drive/folders/&lt;id&gt;.
 					</span>
@@ -518,5 +521,80 @@ function ConfirmDeleteTeam({ team, onClose, onDeleted }) {
 				</div>
 			</div>
 		</Modal>
+	)
+}
+
+// Help for the Google Drive folder ID field: a small info icon that
+// opens a mini panel (hover or click) with the Drive-connect
+// prerequisite, step-by-step instructions, and literal examples.
+function FolderIdHelpIcon() {
+	const [open, setOpen] = useState(false)
+	const hideTimer = useRef(null)
+
+	const show = () => {
+		clearTimeout(hideTimer.current)
+		setOpen(true)
+	}
+	const hide = () => {
+		hideTimer.current = setTimeout(() => setOpen(false), 150)
+	}
+	useEffect(() => () => clearTimeout(hideTimer.current), [])
+
+	return (
+		<span className="relative inline-flex">
+			<button
+				type="button"
+				aria-label="How to get the Google Drive folder ID"
+				aria-expanded={open}
+				className="rounded-full p-0.5 text-muted transition-colors hover:text-blue"
+				onMouseEnter={show}
+				onMouseLeave={hide}
+				onFocus={show}
+				onBlur={hide}
+				onClick={(event) => {
+					event.preventDefault()
+					setOpen((value) => !value)
+				}}
+			>
+				<Icon name="info" size={14} />
+			</button>
+			{open && (
+				<div
+					role="note"
+					className="animate-fade-slide absolute top-full right-0 z-20 mt-2 mr-[-120px] w-[440px] max-w-[min(440px,calc(100vw-6rem))] rounded-[12px] border border-line bg-white p-4 text-left shadow-xl"
+					onMouseEnter={show}
+					onMouseLeave={hide}
+				>
+					<div className="grid max-h-72 grid-cols-2 gap-4 overflow-y-auto max-[560px]:grid-cols-1">
+						<div className="min-w-0">
+							<p className="text-xs font-bold text-ink">How to get the folder ID</p>
+							<ol className="mt-1 grid gap-1 text-[11px] leading-[1.55] text-muted [list-style:decimal] pl-4">
+								<li>Open <code className="rounded bg-paper px-1 font-bold text-ink">drive.google.com</code> and go to the folder you want this team to sync from.</li>
+								<li>Copy the URL from the address bar.</li>
+								<li>The folder ID is the part after <code className="rounded bg-paper px-1 font-bold text-ink">/folders/</code> — paste that here.</li>
+							</ol>
+							<p className="mt-2 text-[11px] text-muted">Example</p>
+							<p className="mt-0.5 text-[11px] leading-[1.55] text-muted [overflow-wrap:anywhere]">
+								URL: <code className="rounded bg-paper px-1 font-bold text-ink [overflow-wrap:anywhere]">https://drive.google.com/drive/folders/1a2B3c4D5e6F7g8H9i0JkLmNoPqRsTuVw</code>
+							</p>
+							<p className="mt-0.5 text-[11px] leading-[1.55] text-muted [overflow-wrap:anywhere]">
+								Folder ID: <code className="rounded bg-paper px-1 font-bold text-ink [overflow-wrap:anywhere]">1a2B3c4D5e6F7g8H9i0JkLmNoPqRsTuVw</code>
+							</p>
+						</div>
+						<div className="min-w-0 border-l border-line pl-4">
+							<p className="text-xs font-bold text-ink">How to connect Google Drive</p>
+							<ol className="mt-1 grid gap-1 text-[11px] leading-[1.55] text-muted [list-style:decimal] pl-4">
+								<li>Open <strong className="font-bold text-ink">Settings</strong> from the sidebar.</li>
+								<li>Find the <strong className="font-bold text-ink">Google</strong> card and press <strong className="font-bold text-ink">Connect Google</strong>.</li>
+								<li>Sign in with the Google account that owns the folder and allow Drive access.</li>
+							</ol>
+							<p className="mt-2 text-[11px] leading-[1.55] text-muted">
+								The folder must belong to that connected account, or sync will not find it.
+							</p>
+						</div>
+					</div>
+				</div>
+			)}
+		</span>
 	)
 }
