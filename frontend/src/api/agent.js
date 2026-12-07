@@ -44,7 +44,7 @@ export async function postUserMessage(conversationId, { text }) {
 // base64-encoded into the JSON body; the backend routes the turn to
 // the multimodal model when images are present, converts PDFs to
 // text. Returns an abort function for the Stop button.
-export async function streamAssistantReply(conversationId, { text, attachments, onToken, onDone, onError }) {
+export async function streamAssistantReply(conversationId, { text, attachments, orgId, onToken, onDone, onError }) {
 	const encoded = await Promise.all((attachments ?? []).map(async (file) => ({
 		name: file.name,
 		mime: file.type,
@@ -54,7 +54,7 @@ export async function streamAssistantReply(conversationId, { text, attachments, 
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
 		credentials: 'include',
-		body: JSON.stringify({ text, attachments: encoded }),
+		body: JSON.stringify({ text, attachments: encoded, orgId: orgId ?? null }),
 	})
 	if (!response.ok || !response.body) {
 		onError?.(new Error(`Stream failed with status ${response.status}`))

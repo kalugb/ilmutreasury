@@ -64,6 +64,9 @@ class PostMessageRequest(BaseModel):
 
     text: str
     attachments: list[AttachmentIn] = []
+    # Client's currently selected organization. Preferred over the
+    # conversation's stored orgId (old chats may have none stored).
+    orgId: str | None = None
 
 
 def _to_out(doc: dict, include_messages: bool = False) -> dict:
@@ -406,6 +409,17 @@ async def post_message(
         )
     attachments = await _prepare_attachments(payload.attachments)
 
+    # The chat's org scope: the client's currently selected org wins;
+    # the conversation's stored one is the fallback. Persisted so later
+    # turns (and the tools' org filter) always have a scope.
+    org_id = payload.orgId or doc.get("orgId") or ""
+    if payload.orgId and payload.orgId != str(doc.get("orgId") or ""):
+        await mongo.update_one(
+            CONVERSATIONS_COLLECTION,
+            {"_id": doc["_id"]},
+            {"$set": {"orgId": payload.orgId}},
+        )
+
     user_message = {
         "id": str(uuid.uuid4()),
         "role": "user",
@@ -439,7 +453,6 @@ async def post_message(
 
     async def event_stream():
         assembled = []
-        org_id = doc.get("orgId") or ""
         ctx = {
             "owner_id": owner_id,
             "org_id": org_id,

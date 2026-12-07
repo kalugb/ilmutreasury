@@ -105,6 +105,7 @@ export default function Agent() {
 		stopStreamRef.current = await agentApi.streamAssistantReply(conversationId, {
 			text,
 			attachments: files,
+			orgId: selected?.id ?? null,
 			onToken: (token) => {
 				assembled += token
 				setStreamText(assembled)
