@@ -84,6 +84,24 @@
   textarea {
     font: inherit;
   }
+
+  /* Interactive controls get the pointing-hand cursor (Tailwind's
+     preflight resets buttons to the default arrow). Disabled controls
+     and non-interactive text stay normal. */
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  [role='menuitem'],
+  [role='option'],
+  [role='tab'],
+  label:has(> input[type='checkbox']),
+  label:has(> input[type='radio']),
+  summary {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
 }
 
 @utility animate-fade-slide {

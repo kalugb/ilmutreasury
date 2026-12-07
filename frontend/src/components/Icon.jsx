@@ -94,7 +94,8 @@ const paths = {
   chevron: <path d="M9 5.5l6.5 6.5L9 18.5" />,
   resize: (
     <>
-      <path d="M14 4l6 6M20 4l-8 8" />
+      <path d="M9.5 7l-5 5 5 5" />
+      <path d="M14.5 7l5 5-5 5" />
     </>
   ),
   edit: (
