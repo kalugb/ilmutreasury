@@ -273,7 +273,7 @@ function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 			setError('Enter a budget of zero or more.')
 			return
 		}
-		const members = form.members.filter((member) => member.userId)
+		const members = form.members.filter((member) => (member.name ?? '').trim() || member.userId)
 		if (members.some((member) => !member.role?.trim())) {
 			setError('Choose a user and role for every member.')
 			return
@@ -294,8 +294,9 @@ function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 				budget,
 				googleDriveFolderId: form.folderId.trim(),
 				members: members.map((member) => {
+					const typed = (member.name ?? '').trim()
 					const user = users.find((entry) => String(entry.id) === String(member.userId))
-					return { name: user?.displayName ?? member.name ?? String(member.userId), role: member.role.trim() }
+					return { name: typed || user?.displayName || String(member.userId), role: member.role.trim() }
 				}),
 			}
 			const saved = created
@@ -356,17 +357,14 @@ function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 					</div>
 					{form.members.map((member, index) => (
 						<div key={index} className="flex items-center gap-2 rounded-lg border border-line bg-paper p-2.5">
-							<select
-								value={member.userId ?? ''}
-								onChange={(event) => setMember(index, { userId: event.target.value })}
-								aria-label="Pick member"
+							<input
+								value={member.name ?? ''}
+								onChange={(event) => setMember(index, { name: event.target.value, userId: undefined })}
+								aria-label="Member name"
+								placeholder="Member name"
+								maxLength={200}
 								className={`${toolbarControl} min-w-0 flex-1`}
-							>
-								<option value="">Pick a person…</option>
-								{users.map((user) => (
-									<option key={user.id} value={user.id}>{user.displayName}</option>
-								))}
-							</select>
+							/>
 							<select
 								value={['Lead', 'Co-Lead', 'Member'].includes(member.role) ? member.role : 'Custom'}
 								onChange={(event) => setMember(index, { role: event.target.value === 'Custom' ? '' : event.target.value })}
