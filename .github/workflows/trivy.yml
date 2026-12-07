@@ -1,23 +1,28 @@
-# Trivy vulnerability scans for the two images this repo builds
-# (backend, frontend). The images are built from the same Dockerfiles
-# compose uses, so the scan covers exactly what would ship. Results
-# land in the job log (table) and the repo's Security > Code scanning
-# alerts (SARIF). CRITICAL/HIGH findings with an available fix fail
-# the job.
+# Single CI pipeline: security scans, the Vercel deployment check,
+# and — only when every check passes — the EC2 deploy.
+#
+# Jobs:
+#   scan-backend / scan-frontend — Trivy image scans of the two images
+#     this repo builds. The images come from the same Dockerfiles
+#     compose uses, so the scan covers exactly what would ship. Results
+#     land in the job log (table) and the repo's Security > Code
+#     scanning alerts (SARIF). CRITICAL/HIGH findings with an available
+#     fix fail the job.
+#   codeql — code scanning for the JavaScript (frontend) and Python
+#     (backend) in this repo.
+#   vercel — Vercel's own Git-integration deployment of the frontend;
+#     this job polls its check run on the commit until it finishes and
+#     mirrors its verdict.
+#   deploy — only if ALL of the above passed (pushes to main only):
+#     writes the SSH_PRIVATE_KEY secret to a key file and runs
+#     deployment/deploy.sh, which SSHes into the EC2 host, pulls main,
+#     and rebuilds backend + redis via deployment/docker-compose.yml.
 
 name: trivy
 
 on:
-  # Reusable entry for the deploy pipeline (deploy.yml) so the scans are
-  # defined in exactly one place.
-  workflow_call:
   push:
     branches: [main]
-    paths:
-      - "backend/**"
-      - "frontend/**"
-      - "docker-compose.yml"
-      - ".github/workflows/trivy.yml"
   pull_request:
     paths:
       - "backend/**"
@@ -27,7 +32,8 @@ on:
   schedule:
     # Weekly re-scan so new CVEs in the base images
     # (python:3.13-slim, node:22-alpine, nginx:1.29-alpine) are caught
-    # even without code changes. 09:00 UTC Mondays.
+    # even without code changes. 09:00 UTC Mondays. (Schedule runs
+    # scan only — the deploy job is push-gated.)
     - cron: "0 9 * * 1"
   workflow_dispatch:
 
@@ -84,8 +90,6 @@ jobs:
     name: Trivy scan frontend image
     runs-on: ubuntu-latest
     permissions:
-      # actions:read is required by upload-sarif (it reads workflow-run
-      # metadata for telemetry); unlisted scopes default to none.
       actions: read
       contents: read
       security-events: write
@@ -124,3 +128,120 @@ jobs:
         with:
           sarif_file: trivy-frontend.sarif
           category: trivy-frontend
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript, python]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        if: matrix.language == 'python'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  vercel:
+    name: Vercel deployment check
+    runs-on: ubuntu-latest
+    permissions:
+      checks: read
+      contents: read
+    timeout-minutes: 20
+    # Only meaningful on a push to main — Vercel reports a check run
+    # for production deployments there. PRs deploy previews that this
+    # poll would wait on pointlessly; the weekly schedule has no new
+    # deployment at all.
+    if: github.event_name == 'push'
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT_SHA: ${{ github.sha }}
+    steps:
+      - name: Wait for the Vercel check run to finish
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + 15*60 ))
+          seen=""
+          while : ; do
+            verdict="$(gh api \
+              -H "Accept: application/vnd.github+json" \
+              "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/check-runs" \
+              --jq '[.check_runs[] | select(.app.slug == "vercel")][0].conclusion' \
+              || true)"
+            case "$verdict" in
+              success|neutral|skipped)
+                echo "Vercel check concluded: $verdict"
+                exit 0
+                ;;
+              failure|cancelled|timed_out|action_required)
+                echo "Vercel deployment failed (conclusion: $verdict)." >&2
+                exit 1
+                ;;
+              "")
+                if [ -z "$seen" ]; then
+                  seen=1
+                  echo "Waiting for Vercel to report its check run…"
+                fi
+                ;;
+              *)
+                # conclusion is null while the check is queued/running
+                ;;
+            esac
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "Timed out after 15 minutes waiting for the Vercel check run." >&2
+              exit 1
+            fi
+            sleep 15
+          done
+
+  deploy:
+    name: Deploy to EC2
+    runs-on: ubuntu-latest
+    needs: [scan-backend, scan-frontend, codeql, vercel]
+    # Pushes to main only: the weekly schedule re-scans without
+    # deploying, and PRs never deploy.
+    if: github.event_name == 'push'
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Write the SSH key to a file
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          # The secret flows env->file so it never appears in a command
+          # line or the job logs of any other step.
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ec2_key
+          chmod 600 ec2_key
+
+      - name: Deploy
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_KEY: ./ec2_key
+        run: bash deployment/deploy.sh
+
+      - name: Remove the SSH key file
+        if: always()
+        run: rm -f ec2_key
