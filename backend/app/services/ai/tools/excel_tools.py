@@ -6,6 +6,7 @@ async handler that receives the per-run context dict
 workbook bytes in memory; the router uploads them after the run.
 """
 
+import json
 import logging
 
 from pydantic import BaseModel, Field
@@ -47,6 +48,7 @@ class GenerateSpreadsheetArgs(BaseModel):
 class GenerateReportArgs(BaseModel):
     kind: str
     team_name: str | None = None
+    as_data: bool = False
 
 
 TOOL_SPECS = [
@@ -95,6 +97,16 @@ TOOL_SPECS = [
                         "type": "string",
                         "description": (
                             "Exact team name; omit for every team"
+                        ),
+                    },
+                    "as_data": {
+                        "type": "boolean",
+                        "description": (
+                            "true = return the figures as JSON in the "
+                            "tool result so you can list them in chat "
+                            "(default for questions); false = build and "
+                            "attach an xlsx file (only when the user "
+                            "asked for a spreadsheet)"
                         ),
                     },
                 },
@@ -281,6 +293,7 @@ async def generate_report(ctx: dict, args: dict) -> str:
     if not teams:
         return "There are no teams in this organization yet."
     kind = args.get("kind")
+    as_data = bool(args.get("as_data"))
 
     if kind == "budget_overview":
         dupes = annotate(receipts)
@@ -308,6 +321,13 @@ async def generate_report(ctx: dict, args: dict) -> str:
                     round(budget - used, 2),
                     counts.get(team_id, 0),
                 ]
+            )
+        if as_data:
+            return json.dumps(
+                {
+                    "columns": ["Team", "Budget", "Spent", "Remaining", "Receipts"],
+                    "rows": rows,
+                }
             )
         return _add_file(
             ctx,
@@ -394,6 +414,14 @@ async def generate_report(ctx: dict, args: dict) -> str:
         if single:
             return f"{team_names[str(teams[0]['_id'])]} has no receipts yet."
         return "There are no receipts in this organization yet."
+
+    if as_data:
+        return json.dumps(
+            {
+                "columns": columns,
+                "rows": [*main_rows, *excluded_rows],
+            }
+        )
 
     sheets = [
         {
