@@ -4,6 +4,7 @@ import ZoomableImage from './ZoomableImage.jsx'
 import Icon from './Icon.jsx'
 import { button } from './button.js'
 import { input } from './ui.jsx'
+import { fieldRequired } from './fieldMarks.jsx'
 import { receiptsAPI } from '../api/receipts.js'
 import { pdfFirstPageToImageUrl } from '../api/pdfPreview.js'
 import { scanReceipt } from '../api/agent.js'
@@ -415,7 +416,7 @@ export default function AddReceiptModal({ open, onClose, onUpload, onComplete, s
 
 				<form onSubmit={submit} noValidate className="grid content-start gap-4">
 					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Receipt name
+						Receipt name {fieldRequired}
 						<input
 							value={activeRow?.name ?? ''}
 							onChange={(event) => activeRow && patchRow(activeRow.id, { name: event.target.value })}
@@ -424,7 +425,7 @@ export default function AddReceiptModal({ open, onClose, onUpload, onComplete, s
 						/>
 					</label>
 					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Amount
+						Amount {fieldRequired}
 						<div className="relative">
 							<span className="absolute top-1/2 left-3 -translate-y-1/2 text-[13px] font-bold text-muted">RM</span>
 							<input

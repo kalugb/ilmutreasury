@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { PageHeader, Panel, PanelHead, CountChip, IconTile, input, EmptyState } from '../components/ui.jsx'
+import { fieldRequired } from '../components/fieldMarks.jsx'
 import { button, rowButton } from '../components/button.js'
 import Modal from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
@@ -14,13 +15,14 @@ import { formatMoney } from '../utils/format.js'
 
 const SELECTED_STORAGE_KEY = 'selectedOrganization'
 
-export default function Organization({ selectedId, onSelect }) {
+export default function Organization({ selectedId, onSelect, goTo }) {
 	const { user } = useCurrentUser()
 	const toast = useToast()
 	const [organizations, setOrganizations] = useState([])
 	const [loaded, setLoaded] = useState(false)
 	const [editing, setEditing] = useState(null) // null | {mode:'create'} | org
 	const [removing, setRemoving] = useState(null)
+	const [justCreated, setJustCreated] = useState(null)
 	const hasFetched = useRef(false)
 
 	const ownerId = user?.userKey
@@ -143,8 +145,10 @@ export default function Organization({ selectedId, onSelect }) {
 					onSaved={(saved, wasNew) => {
 						setEditing(null)
 						if (wasNew) {
-							setOrganizations((list) => [...list, normalizeItem(saved)])
+							const created = normalizeItem(saved)
+							setOrganizations((list) => [...list, created])
 							toast.show(`Organization ${saved.orgName} is created successfully.`)
+							setJustCreated(created)
 						} else {
 							setOrganizations((list) =>
 								list.map((org) => (org.id === saved.id ? normalizeItem(saved) : org)),
@@ -155,6 +159,39 @@ export default function Organization({ selectedId, onSelect }) {
 						}
 					}}
 				/>
+			)}
+
+			{justCreated && (
+				<Modal
+					open
+					onClose={() => setJustCreated(null)}
+					title="Organization created"
+					size="sm"
+					footer={
+						<>
+							<button type="button" className={button.outline} onClick={() => setJustCreated(null)}>
+								Not now
+							</button>
+							<button
+								type="button"
+								className={button.primary}
+								onClick={() => {
+									sessionStorage.setItem('autoAddTeam', '1')
+									if (onSelect) onSelect(justCreated)
+									setJustCreated(null)
+									goTo?.('teams')
+								}}
+							>
+								Add team
+							</button>
+						</>
+					}
+				>
+					<p className="text-[13px] leading-[1.55] text-muted">
+						<strong className="font-bold text-ink">{justCreated.orgName}</strong> has been created
+						successfully. Would you like to add a team to it now?
+					</p>
+				</Modal>
 			)}
 
 			{removing !== null && (
@@ -267,7 +304,7 @@ function OrgFormModal({ initial, organizations, ownerId, onClose, onSaved }) {
 		>
 			<form id="org-form" onSubmit={submit} noValidate className="grid gap-4">
 				<label className="grid gap-1.75 text-xs font-bold text-ink">
-					Organization name
+					Organization name {fieldRequired}
 					<input
 						ref={(node) => node?.focus?.()}
 						value={name}

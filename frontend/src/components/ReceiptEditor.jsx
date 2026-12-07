@@ -3,6 +3,7 @@ import ZoomableImage from './ZoomableImage.jsx'
 import Icon from './Icon.jsx'
 import { button } from './button.js'
 import { input } from './ui.jsx'
+import { fieldOptional } from './fieldMarks.jsx'
 import { receiptAmountText } from '../api/receipts.js'
 
 // Shared receipt form (doc 06 §4.4): image left, editable details
@@ -154,7 +155,7 @@ export default function ReceiptEditor({
 						)}
 
 						<label className="grid gap-1.75 text-xs font-bold text-ink">
-							Amount ({receiptAmountText(receipt)})
+							Amount ({receiptAmountText(receipt)}) {fieldOptional}
 							<div className="relative">
 								<span className="absolute top-1/2 left-3 -translate-y-1/2 text-[13px] font-bold text-muted">RM</span>
 								<input

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Modal from './Modal.jsx'
 import { button } from './button.js'
 import { input } from './ui.jsx'
+import { fieldRequired } from './fieldMarks.jsx'
 
 // Ask for a group name and apply it to the selected receipts (doc 07
 // §4.2). Used for both "Group k receipts" and "Rename group"; mount it
@@ -61,7 +62,7 @@ export default function GroupNameModal({
 				}}
 			>
 				<label className="grid gap-1.75 text-xs font-bold text-ink">
-					Group name
+					Group name {fieldRequired}
 					<input
 						value={name}
 						onChange={(event) => {

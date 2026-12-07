@@ -4,6 +4,7 @@ import Icon from './Icon.jsx'
 import ZoomableImage from './ZoomableImage.jsx'
 import { button } from './button.js'
 import { input } from './ui.jsx'
+import { fieldRequired, fieldOptional } from './fieldMarks.jsx'
 import { create, update, detailText } from '../api/cashin.js'
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -85,16 +86,16 @@ export default function AddCashInModal({ initial, orgId, ownerId, onClose, onSav
 		<Modal open onClose={onClose} title={initial?.id ? 'Edit cash in' : 'Add cash in'} busy={busy}>
 			<form onSubmit={submit} noValidate className="grid gap-4">
 				<label className="grid gap-1.75 text-xs font-bold text-ink">
-					Name
+					Name {fieldRequired}
 					<input value={form.name} onChange={set('name')} maxLength={200} className={input} placeholder="e.g. Sponsorship — TechCorp" autoFocus />
 				</label>
 				<label className="grid gap-1.75 text-xs font-bold text-ink">
-					Source
+					Source {fieldRequired}
 					<input value={form.source} onChange={set('source')} maxLength={200} className={input} placeholder="e.g. Sponsor, Bursary, Members" />
 				</label>
 				<div className="grid grid-cols-2 gap-4 max-[560px]:grid-cols-1">
 					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Amount
+						Amount {fieldOptional}
 						<div className="relative">
 							<span className="absolute top-1/2 left-3 -translate-y-1/2 text-[13px] font-bold text-muted">RM</span>
 							<input type="number" min="0" step="0.01" value={form.amount} onChange={set('amount')} className={`${input} pl-9`} />
@@ -107,7 +108,7 @@ export default function AddCashInModal({ initial, orgId, ownerId, onClose, onSav
 				</div>
 
 				<div className="grid gap-1.75 text-xs font-bold text-ink">
-					Proof image
+					Proof image {fieldOptional}
 					<span className="text-[11px] font-normal text-muted">PNG, JPEG, WebP or GIF, up to 10 MB. Stored privately.</span>
 					<input
 						type="file"

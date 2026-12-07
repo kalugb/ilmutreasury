@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { PageHeader, Panel, EmptyState, IconTile, input, toolbarControl } from '../components/ui.jsx'
+import { fieldRequired, fieldOptional } from '../components/fieldMarks.jsx'
 import { button, rowButton } from '../components/button.js'
 import Modal from '../components/Modal.jsx'
 import Icon from '../components/Icon.jsx'
@@ -45,6 +46,12 @@ export default function TeamManagement() {
 				sessionStorage.removeItem('autoEditTeamId')
 				const target = list.find((team) => team.id === autoEditId)
 				if (target) setEditing(target)
+			}
+			// Sent from the Organization page's "created" modal to add
+			// the first team right away.
+			if (sessionStorage.getItem('autoAddTeam') === '1') {
+				sessionStorage.removeItem('autoAddTeam')
+				if (editing === null) setEditing({ members: [] })
 			}
 		}).catch((err) => {
 			if (cancelled) return
@@ -309,11 +316,11 @@ function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 			<form onSubmit={submit} noValidate className="grid gap-5">
 				<div className="grid grid-cols-[1.2fr_1fr] gap-4 max-[560px]:grid-cols-1">
 					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Team name
+						Team name {fieldRequired}
 						<input value={form.name} onChange={(event) => { set('name')(event); setServerError('') }} className={input} placeholder="e.g. Logistics" autoFocus />
 					</label>
 					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Team budget
+						Team budget {fieldOptional}
 						<div className="relative">
 							<span className="absolute top-1/2 left-3 -translate-y-1/2 text-[13px] font-bold text-muted">RM</span>
 							<input type="number" min="0" step="0.01" value={form.budget} onChange={set('budget')} className={`${input} pl-9`} placeholder="0.00" />
@@ -322,7 +329,7 @@ function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 				</div>
 
 				<label className="grid gap-1.75 text-xs font-bold text-ink">
-					Google Drive folder ID
+					Google Drive folder ID <span className="text-[10px] font-bold tracking-wide text-blue">Optional but recommended</span>
 					<span className="text-[11px] font-normal text-muted">
 						Receipts synced from this folder are assigned to the team. Find the id in the folder URL, e.g. https://drive.google.com/drive/folders/&lt;id&gt;.
 					</span>
@@ -338,7 +345,7 @@ function TeamModal({ initial, orgId, teams, onClose, onSaved }) {
 
 				<div className="grid gap-2">
 					<div className="flex items-center justify-between">
-						<p className="text-xs font-bold text-ink">Team members</p>
+						<p className="text-xs font-bold text-ink">Team members {fieldOptional}</p>
 						<button type="button" className={`${button.secondary} min-h-8 px-2.5 text-xs`} onClick={addMember}>
 							<Icon name="plus" size={13} />
 							Add member

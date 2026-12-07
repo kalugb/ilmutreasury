@@ -3,6 +3,7 @@ import Modal from './Modal.jsx'
 import Icon from './Icon.jsx'
 import { button } from './button.js'
 import { input } from './ui.jsx'
+import { fieldRequired, fieldOptional } from './fieldMarks.jsx'
 import ReceiptPickerModal from './ReceiptPickerModal.jsx'
 import { detailText, update as updateReimbursement, create as createReimbursement } from '../api/reimbursement.js'
 
@@ -152,7 +153,7 @@ export default function AddReimbursementModal({ initial, onClose, onSave, teams,
 			<Modal open onClose={onClose} title={initial?.id ? 'Edit reimbursement' : 'Add reimbursement'} busy={busy}>
 				<form onSubmit={submit} noValidate className="grid gap-4">
 					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Name
+						Name {fieldRequired}
 						<input
 							value={form.name}
 							maxLength={200}
@@ -164,7 +165,7 @@ export default function AddReimbursementModal({ initial, onClose, onSave, teams,
 					</label>
 
 					<label className="grid gap-1.75 text-xs font-bold text-ink">
-						Team
+						Team {fieldRequired}
 						<select
 							value={form.teamChoice}
 							onChange={(event) => changeTeam(event.target.value)}
@@ -188,7 +189,7 @@ export default function AddReimbursementModal({ initial, onClose, onSave, teams,
 
 					{realTeam && (
 						<div className="grid gap-1.75 text-xs font-bold text-ink">
-							Receipts involved
+							Receipts involved {fieldOptional}
 							<div className="flex flex-wrap items-center gap-1.5">
 								{chosen.length === 0 && !legacyActive && (
 									<span className="text-[11px] font-normal text-muted">None chosen yet.</span>
@@ -232,7 +233,7 @@ export default function AddReimbursementModal({ initial, onClose, onSave, teams,
 
 					<div className="grid grid-cols-2 gap-4 max-[560px]:grid-cols-1">
 						<label className="grid gap-1.75 text-xs font-bold text-ink">
-							Amount
+							Amount {fieldOptional}
 							<div className="relative">
 								<span className="absolute top-1/2 left-3 -translate-y-1/2 text-[13px] font-bold text-muted">RM</span>
 								<input
