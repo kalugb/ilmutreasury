@@ -60,7 +60,9 @@ export default function Folders({ goTo }) {
 	const drive = useGoogleIntegration()
 
 	const [teams, setTeams] = useState([])
-	const [teamIndex, setTeamIndex] = useState(() => stored('team', ''))
+	// Holds the selected team's ID (persisted), not an index — the
+	// selection survives leaving and re-entering the page.
+	const [teamId, setTeamId] = useState(() => stored('team', ''))
 	const [receipts, setReceipts] = useState(null)
 	const [refreshing, setRefreshing] = useState(false)
 
@@ -90,7 +92,8 @@ export default function Folders({ goTo }) {
 	const [deleteTargets, setDeleteTargets] = useState(null)
 	const [deleting, setDeleting] = useState(false)
 
-	const team = teams[teamIndex] ?? null
+	const teamIndex = teams.findIndex((t) => t.id === teamId)
+	const team = teamIndex >= 0 ? teams[teamIndex] : (teams[0] ?? null)
 
 	// --- loading ---------------------------------------------------------
 
@@ -122,12 +125,16 @@ export default function Folders({ goTo }) {
 		loadTeams()
 	}, [loadTeams])
 
-	// Restore the stored team when the team list lands (if still present).
+	// Restore the stored team when the team list lands (if still
+	// present); otherwise fall back to the first team. Skipped while
+	// the list is still empty so the stored id isn't wiped before the
+	// fetch completes.
 	useEffect(() => {
+		if (teams.length === 0) return
 		/* eslint-disable react-hooks/set-state-in-effect */
-		setTeamIndex((prev) => {
+		setTeamId((prev) => {
 			if (prev !== '' && teams.some((t) => t.id === prev)) return prev
-			return teams.length > 0 ? 0 : ''
+			return teams[0].id
 		})
 		/* eslint-enable react-hooks/set-state-in-effect */
 	}, [teams])
@@ -524,14 +531,14 @@ export default function Folders({ goTo }) {
 				subtitle="Every receipt synced from Drive or uploaded here. AI can read amounts, you approve every save."
 				action={
 					<select
-						value={teamIndex}
-						onChange={(event) => setTeamIndex(Number(event.target.value))}
+						value={team?.id ?? ''}
+						onChange={(event) => setTeamId(event.target.value)}
 						aria-label="Filter by team"
 						className={`${toolbarControl} h-10.5 min-w-44`}
 					>
 						{teams.length === 0 && <option value="">No teams yet</option>}
-						{teams.map((t, index) => (
-							<option key={t.id} value={index}>
+						{teams.map((t) => (
+							<option key={t.id} value={t.id}>
 								{t.name}
 							</option>
 						))}
