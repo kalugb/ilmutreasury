@@ -1,4 +1,5 @@
 import Icon from './Icon.jsx'
+import ExplainButton from './ExplainButton.jsx'
 import { button } from './button.js'
 import { toolbarControl } from './ui.jsx'
 
@@ -53,6 +54,7 @@ export default function ReceiptsToolbar({
 	refreshing,
 	syncing,
 	canSync,
+	syncRequirements,
 	unsetCount,
 	localCount,
 	onRefresh,
@@ -115,8 +117,7 @@ export default function ReceiptsToolbar({
 								{refreshing ? 'Refreshing…' : 'Refresh'}
 							</button>
 							{!readOnly && (
-								<button
-									type="button"
+								<ExplainButton
 									className={button.secondary}
 									onClick={onSync}
 									disabled={syncing || !canSync}
@@ -125,43 +126,50 @@ export default function ReceiptsToolbar({
 											? "Pull new receipts from the team's Drive folder"
 											: 'Google Drive is not connected, or this team has no folder ID set in Team Management'
 									}
+									why={
+										syncing
+											? 'A sync is already running for this team.'
+											: 'Google Drive sync is not available for this team right now.'
+									}
+									what="Connect Google Drive in Settings and set this team's Drive folder ID in Team Management, then try again."
+									requirements={syncRequirements}
 								>
 									<Icon name="sync" size={15} />
 									{syncing ? 'Syncing…' : 'Sync Google Drive'}
-								</button>
+								</ExplainButton>
 							)}
 							{!readOnly && (
-								<button
-									type="button"
+								<ExplainButton
 									className={button.warning}
 									onClick={onFillMissing}
 									disabled={unsetCount === 0}
-									title={unsetCount === 0 ? 'Every receipt has an amount' : 'Fill missing amounts one by one'}
+									why={unsetCount === 0 ? 'Every receipt already has an amount set.' : undefined}
+									what={unsetCount === 0 ? 'Nothing to fill — new receipts without amounts will make this available.' : 'Fill the missing amounts one by one with AI assistance.'}
 								>
 									Set missing amounts ({unsetCount})
-								</button>
+								</ExplainButton>
 							)}
 							{!readOnly && (
-								<button
-									type="button"
+								<ExplainButton
 									className={button.outline}
 									onClick={onGroup}
 									disabled={count === 0 || selecting}
-									title="Combine selected receipts into a group"
+									why={count === 0 ? 'There are no receipts in this team to group.' : undefined}
+									what={count === 0 ? 'Sync Google Drive or add a receipt first, then group them.' : undefined}
 								>
 									Group receipts
-								</button>
+								</ExplainButton>
 							)}
 							{!readOnly && (
-								<button
-									type="button"
+								<ExplainButton
 									className={button.dangerSoft}
 									onClick={onSelect}
 									disabled={localCount === 0}
-									title={localCount === 0 ? 'Only local uploads can be deleted' : 'Select local uploads to delete'}
+									why={localCount === 0 ? 'Only receipts uploaded by hand can be deleted here; Drive-synced ones are removed by sync.' : undefined}
+									what={localCount === 0 ? 'Upload a receipt with Add receipt, or delete Drive receipts by syncing.' : 'Select local uploads to delete.'}
 								>
 									Select for deletion
-								</button>
+								</ExplainButton>
 							)}
 							{!readOnly && (
 								<button type="button" className={button.primary} onClick={onAdd}>

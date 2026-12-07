@@ -613,6 +613,11 @@ export default function Folders({ goTo }) {
 							refreshing={refreshing}
 							syncing={syncStatus === 'syncing' && syncTeamId === team.id}
 							canSync={!drive.loading && drive.connected && Boolean(team.googleDriveFolderId)}
+							syncRequirements={[
+								{ met: !drive.loading, label: 'Google connection checked', fix: 'Wait a moment — the connection status is being checked.' },
+								{ met: drive.connected, label: 'Google Drive connected in Settings', fix: 'Go to Settings → the Google card → Connect Google.' },
+								{ met: Boolean(team.googleDriveFolderId), label: `Team "${team.name}" has a Drive folder ID`, fix: 'Set it in Team Management — edit this team and paste the folder ID.' },
+							]}
 							unsetCount={unsetCount}
 							localCount={localCount}
 							onRefresh={handleRefresh}
