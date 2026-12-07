@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "http://13.210.248.106:8000/api/:path*"
+      "destination": "https://aitreasurer.dpdns.org/api/:path*"
     }
   ],
   "headers": [
