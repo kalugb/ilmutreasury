@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Icon from './Icon.jsx'
 import { ConfirmModal } from './Modal.jsx'
 import { useCurrentUser } from '../context/AuthContext.jsx'
 import useSelectedOrganization from '../hooks/useSelectedOrganization.js'
+import { TOUR_END_EVENT, TOUR_START_EVENT } from '../hooks/useOnboardingTour.js'
 
 // Nav model (doc 6.1): collapsible groups, click to open, the active
 // page's group starts open. Below 560px the bar becomes an icon rail.
@@ -51,6 +52,27 @@ export default function Sidebar({ page, goTo, onWidthChange }) {
 	const selected = useSelectedOrganization()
 	const [confirmSignOut, setConfirmSignOut] = useState(false)
 	const [resizing, setResizing] = useState(false)
+	// During the onboarding tour every group is expanded so each nav
+	// item can be pointed at; the user's own state returns afterwards.
+	const preTourGroups = useRef(null)
+
+	useEffect(() => {
+		const onTourStart = () => {
+			preTourGroups.current = openGroups
+			setOpenGroups(Object.fromEntries(GROUPS.map((g) => [g.id, true])))
+		}
+		const onTourEnd = () => {
+			setOpenGroups(preTourGroups.current ?? { [GROUPS_BY_PAGE[page] ?? 'finance']: true })
+			preTourGroups.current = null
+		}
+		window.addEventListener(TOUR_START_EVENT, onTourStart)
+		window.addEventListener(TOUR_END_EVENT, onTourEnd)
+		return () => {
+			window.removeEventListener(TOUR_START_EVENT, onTourStart)
+			window.removeEventListener(TOUR_END_EVENT, onTourEnd)
+		}
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [page])
 
 	const toggleGroup = (id) =>
 		setOpenGroups((state) => ({ ...state, [id]: !state[id] }))

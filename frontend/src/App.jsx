@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useCurrentUser } from './context/AuthContext.jsx'
 import Sidebar from './components/Sidebar.jsx'
 import AuthGate from './components/AuthGate.jsx'
+import OnboardingTour from './components/OnboardingTour.jsx'
 import { OrganizationRequiredEmptyState } from './components/OrganizationContext.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import Organization from './pages/Organization.jsx'
@@ -117,6 +118,7 @@ export default function App() {
 					/>
 				)}
 			</main>
+			<OnboardingTour />
 		</div>
 	)
 }

@@ -6,6 +6,7 @@ import Icon from '../components/Icon.jsx'
 import { useCurrentUser } from '../context/AuthContext.jsx'
 import { useToast } from '../context/ToastContext.jsx'
 import { useGoogleIntegration } from '../hooks/useGoogleIntegration.js'
+import { startTour } from '../hooks/useOnboardingTour.js'
 import * as settingsApi from '../api/settings.js'
 
 export default function Settings() {
@@ -23,7 +24,31 @@ export default function Settings() {
 			<div className="mt-3.5">
 				<IntegrationCard />
 			</div>
+			<div className="mt-3.5">
+				<OnboardingCard />
+			</div>
 		</>
+	)
+}
+
+function OnboardingCard() {
+	return (
+		<Panel>
+			<div className="flex flex-wrap items-center gap-5 max-[560px]:flex-col max-[560px]:items-start">
+				<div className="flex size-12 shrink-0 items-center justify-center rounded-[14px] bg-blue-soft">
+					<Icon name="insight" size={22} className="text-blue" />
+				</div>
+				<div className="min-w-0 flex-1">
+					<h2 className="font-display text-[17px] tracking-[-0.03em] text-ink">Onboarding</h2>
+					<p className="mt-1.5 text-[13px] leading-[1.55] text-muted">
+						New here, or want a refresher? Replay the guided tour that points out what each section does.
+					</p>
+				</div>
+				<button type="button" className={button.secondary} onClick={startTour}>
+					Show tour
+				</button>
+			</div>
+		</Panel>
 	)
 }
 
