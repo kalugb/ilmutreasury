@@ -33,6 +33,10 @@ export default function Agent() {
 	const [confirmDelete, setConfirmDelete] = useState(null)
 	const stopStreamRef = useRef(null)
 	const scrollRef = useRef(null)
+	// Conversation created inside send() for the first message: the
+	// loading effect must not re-read it before the POST persists the
+	// user message, or the locally shown message disappears.
+	const pendingLocalRef = useRef(null)
 
 	useEffect(() => {
 		agentApi.listConversations().then((list) => {
@@ -43,6 +47,7 @@ export default function Agent() {
 
 	useEffect(() => {
 		if (!activeId) return
+		if (pendingLocalRef.current === activeId) return
 		agentApi.getConversation(activeId).then((conversation) => {
 			setMessages(conversation.messages ?? [])
 			setFailed(false)
@@ -87,6 +92,7 @@ export default function Agent() {
 				const conversation = await agentApi.createConversation(selected?.id)
 				setConversations((list) => [conversation, ...list])
 				setActiveId(conversation.id)
+				pendingLocalRef.current = conversation.id
 				conversationId = conversation.id
 			} catch {
 				setFailed(true)
@@ -104,6 +110,7 @@ export default function Agent() {
 				setStreamText(assembled)
 			},
 			onDone: (files) => {
+				pendingLocalRef.current = null
 				setMessages((list) => [
 					...list,
 					{ id: `assistant_${Date.now()}`, role: 'assistant', text: assembled, files: files || [] },
@@ -115,6 +122,7 @@ export default function Agent() {
 				)
 			},
 			onError: () => {
+				pendingLocalRef.current = null
 				setFailed(true)
 				setStreaming(false)
 			},
@@ -254,19 +262,19 @@ export default function Agent() {
 						{messages.map((message) =>
 							message.role === 'user' ? (
 								<div key={message.id} className="flex justify-end gap-3 py-3">
-									<div className="max-w-[78%]">
-										{message.attachments?.length > 0 && (
-											<div className="mb-2 flex flex-wrap justify-end gap-1.5">
-													{message.attachments.map((attachment) => (
-														<AttachmentChip key={attachment.name} attachment={attachment} />
-													))}
+										<div className="max-w-[78%]">
+											{message.attachments?.length > 0 && (
+												<div className="mb-2 flex flex-wrap justify-end gap-1.5">
+														{message.attachments.map((attachment) => (
+															<AttachmentChip key={attachment.name} attachment={attachment} />
+														))}
+												</div>
+											)}
+											<div className="break-words whitespace-pre-wrap rounded-[20px] rounded-br-md bg-blue px-4 py-2.5 text-[14px] leading-6 text-white">
+												{message.text}
 											</div>
-										)}
-										<div className="rounded-[20px] rounded-br-md bg-blue px-4 py-2.5 text-[14px] leading-6 text-white">
-											{message.text}
 										</div>
-									</div>
-									<div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-ink text-[11px] font-bold text-white">
+									<div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brown-soft text-[11px] font-bold text-brown-dark">
 										{initials}
 									</div>
 								</div>
@@ -275,9 +283,11 @@ export default function Agent() {
 									<div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brown text-white">
 										<Icon name="assistant" size={15} />
 									</div>
-										<div className="min-w-0 flex-1">
+									<div className="min-w-0 flex-1">
+										<div className="rounded-[20px] rounded-bl-md bg-brown-soft px-4 py-2.5">
 											<Markdown>{message.text}</Markdown>
-											{message.files?.length > 0 && (
+										</div>
+										{message.files?.length > 0 && (
 												<div className="mt-2 flex flex-wrap gap-1.5">
 													{message.files.map((file) => (
 														<FileChip key={file.id} attachment={file} />
@@ -308,9 +318,11 @@ export default function Agent() {
 								<div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brown text-white">
 									<Icon name="assistant" size={15} />
 								</div>
-								<div className="min-w-0 flex-1">
-									<Markdown>{streamText}</Markdown>
-								</div>
+									<div className="min-w-0 max-w-full flex-1">
+										<div className="rounded-[20px] rounded-bl-md bg-brown-soft px-4 py-2.5">
+											<Markdown>{streamText}</Markdown>
+										</div>
+									</div>
 							</div>
 						)}
 
@@ -360,7 +372,7 @@ export default function Agent() {
 							Only images (PNG, JPEG, WebP, GIF) and PDFs are allowed — up to 4 files of 5 MB each.
 						</p>
 					)}
-					<div className="flex items-end gap-2.5 rounded-2xl border border-line bg-white p-2 shadow-[0_8px_30px_oklch(30%_0.03_260/0.06)] transition-[border-color] duration-200 ease-out focus-within:border-blue">
+					<div className="flex items-end gap-2.5 rounded-2xl border border-line bg-paper p-2 shadow-[0_8px_30px_oklch(30%_0.03_260/0.06)] transition-[border-color] duration-200 ease-out focus-within:border-blue">
 							<label className="shrink-0">
 								<input
 									type="file"
@@ -426,28 +438,32 @@ export default function Agent() {
 }
 
 // Markdown map giving agent replies the app's tokens (doc 5.11).
+// Body text uses softened ink (not full black) and the wrapper breaks
+// long words/URLs so replies wrap instead of forcing a horizontal
+// scrollbar on the message list.
 function Markdown({ children }) {
 	return (
-		<ReactMarkdown
-			remarkPlugins={[remarkGfm]}
-			components={{
-				h1: (props) => <h1 className="font-display mb-3 mt-4 text-[18px] font-bold text-ink" {...props} />,
-				h2: (props) => <h2 className="font-display mb-2.5 mt-3.5 text-[16px] font-bold text-ink" {...props} />,
-				h3: (props) => <h3 className="mb-2 mt-3 text-[14px] font-bold text-ink" {...props} />,
-				p: (props) => <p className="mb-3 text-[14px] leading-7 text-ink last:mb-0" {...props} />,
-				ul: (props) => <ul className="mb-3 list-disc space-y-1 pl-5" {...props} />,
-				ol: (props) => <ol className="mb-3 list-decimal space-y-1 pl-5" {...props} />,
-				li: (props) => <li className="text-[14px] leading-7 text-ink" {...props} />,
-				a: (props) => <a className="font-bold text-blue underline underline-offset-2" {...props} />,
-				blockquote: (props) => (
-					<blockquote className="mb-3 border-l-2 border-line pl-3 text-muted" {...props} />
-				),
-				code: ({ className, ...props }) =>
-					className?.includes('language-') ? (
-						<code className="block rounded-lg bg-ink/95 p-3 font-mono text-[12.5px] text-white" {...props} />
-					) : (
-						<code className="rounded bg-paper px-1.5 font-mono text-[12.5px] text-ink" {...props} />
+		<div className="break-words">
+			<ReactMarkdown
+				remarkPlugins={[remarkGfm]}
+				components={{
+					h1: (props) => <h1 className="font-display mb-3 mt-4 text-[18px] font-bold text-ink/90" {...props} />,
+					h2: (props) => <h2 className="font-display mb-2.5 mt-3.5 text-[16px] font-bold text-ink/90" {...props} />,
+					h3: (props) => <h3 className="mb-2 mt-3 text-[14px] font-bold text-ink/90" {...props} />,
+					p: (props) => <p className="mb-3 text-[14px] leading-7 text-ink/80 last:mb-0" {...props} />,
+					ul: (props) => <ul className="mb-3 list-disc space-y-1 pl-5" {...props} />,
+					ol: (props) => <ol className="mb-3 list-decimal space-y-1 pl-5" {...props} />,
+					li: (props) => <li className="text-[14px] leading-7 text-ink/80" {...props} />,
+					a: (props) => <a className="font-bold text-blue underline underline-offset-2" {...props} />,
+					blockquote: (props) => (
+						<blockquote className="mb-3 border-l-2 border-line pl-3 text-muted" {...props} />
 					),
+					code: ({ className, ...props }) =>
+						className?.includes('language-') ? (
+							<code className="block overflow-x-auto rounded-lg border border-line bg-paper p-3 font-mono text-[12.5px] text-ink/80" {...props} />
+						) : (
+							<code className="rounded bg-paper px-1.5 font-mono text-[12.5px] text-ink/80" {...props} />
+						),
 				table: (props) => (
 					<div className="mb-3 overflow-x-auto">
 						<table className="w-full border-collapse text-[13px]" {...props} />
@@ -456,9 +472,10 @@ function Markdown({ children }) {
 				th: (props) => <th className="border border-line bg-paper px-2.5 py-1.5 text-left text-xs font-bold text-ink" {...props} />,
 				td: (props) => <td className="border border-line px-2.5 py-1.5 text-[13px] text-muted" {...props} />,
 			}}
-		>
-			{children}
-		</ReactMarkdown>
+			>
+				{children}
+			</ReactMarkdown>
+		</div>
 	)
 }
 
@@ -466,7 +483,7 @@ function Markdown({ children }) {
 // keeps these display-only).
 function AttachmentChip({ attachment }) {
 	return (
-		<div className="inline-flex items-center gap-2.5 rounded-lg border border-line bg-white px-3 py-2">
+		<div className="inline-flex items-center gap-2.5 rounded-lg border border-line bg-paper px-3 py-2">
 			<div className="min-w-0">
 				<p className="truncate text-[12px] font-bold text-ink">{attachment.name}</p>
 				{attachment.size > 0 && (
@@ -486,7 +503,7 @@ function FileChip({ attachment }) {
 		<a
 			href={agentFileUrl(attachment.id)}
 			download={attachment.name}
-			className="inline-flex items-center gap-2.5 rounded-lg border border-line bg-white px-3 py-2 transition-colors hover:bg-paper"
+			className="inline-flex items-center gap-2.5 rounded-lg border border-line bg-paper px-3 py-2 transition-colors hover:bg-blue-soft/50"
 		>
 			<span className="rounded-md bg-green-soft px-1.75 py-1 text-[10px] font-bold text-green">XLSX</span>
 			<div className="min-w-0">

@@ -38,7 +38,14 @@ SYSTEM_PROMPT = (
 # Agent-chat system prompt with the excel tool rules (doc 15).
 AGENT_SYSTEM_PROMPT = (
     SYSTEM_PROMPT
-    + " When the user asks for a spreadsheet, Excel, xlsx, download or "
+    + " You have tools that read the user's real organization data "
+    "and build spreadsheets from it. When the user asks about their "
+    "spending, budgets or financial records, call generate_report "
+    "(kind='budget_overview' for budgets and totals, kind="
+    "'team_receipts' for receipts) instead of saying you have no "
+    "access — if the chat has no organization selected, the tool "
+    "result will tell you and you can ask the user to pick one. "
+    "When the user asks for a spreadsheet, Excel, xlsx, download or "
     "export, first call load_skill(\"excel\") and follow its guidance. "
     "Use generate_report for any real figures from the user's data, and "
     "generate_spreadsheet only for tables you write yourself."
@@ -148,7 +155,7 @@ async def _stream_round(
     tool_fragments: dict[int, dict] = {}
     async with httpx.AsyncClient(timeout=90) as client:
         async with client.stream(
-            "POST", GROQ_CHAT_URL, json=payload, headers=headers
+            "POST", url, json=payload, headers=headers
         ) as response:
             response.raise_for_status()
             async for line in response.aiter_lines():

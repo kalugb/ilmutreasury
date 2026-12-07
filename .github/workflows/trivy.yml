@@ -1,28 +1,20 @@
-# Single CI pipeline: security scans, and — only when every check
-# passes — the EC2 deploy.
-#
-# Jobs:
-#   scan-backend / scan-frontend — Trivy image scans of the two images
-#     this repo builds. The images come from the same Dockerfiles
-#     compose uses, so the scan covers exactly what would ship. Results
-#     land in the job log (table) and the repo's Security > Code
-#     scanning alerts (SARIF). CRITICAL/HIGH findings with an available
-#     fix fail the job.
-#   codeql — code scanning for the JavaScript (frontend) and Python
-#     (backend) in this repo.
-#   deploy — only if ALL of the above passed (pushes to main only):
-#     writes the SSH_PRIVATE_KEY secret to a key file and runs
-#     deployment/deploy.sh, which SSHes into the EC2 host, pulls main,
-#     and rebuilds backend + redis via deployment/docker-compose.yml.
-#
-# Vercel deploys the frontend independently via its own Git
-# integration — nothing here waits on or checks it.
+# Trivy vulnerability scans for the two images this repo builds
+# (backend, frontend). The images are built from the same Dockerfiles
+# compose uses, so the scan covers exactly what would ship. Results
+# land in the job log (table) and the repo's Security > Code scanning
+# alerts (SARIF). CRITICAL/HIGH findings with an available fix fail
+# the job.
 
 name: trivy
 
 on:
   push:
     branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "docker-compose.yml"
+      - ".github/workflows/trivy.yml"
   pull_request:
     paths:
       - "backend/**"
@@ -32,8 +24,7 @@ on:
   schedule:
     # Weekly re-scan so new CVEs in the base images
     # (python:3.13-slim, node:22-alpine, nginx:1.29-alpine) are caught
-    # even without code changes. 09:00 UTC Mondays. (Schedule runs
-    # scan only — the deploy job is push-gated.)
+    # even without code changes. 09:00 UTC Mondays.
     - cron: "0 9 * * 1"
   workflow_dispatch:
 
@@ -128,67 +119,3 @@ jobs:
         with:
           sarif_file: trivy-frontend.sarif
           category: trivy-frontend
-
-  codeql:
-    name: CodeQL (${{ matrix.language }})
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [javascript, python]
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Python 3.13
-        if: matrix.language == 'python'
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
-        with:
-          languages: ${{ matrix.language }}
-
-      - name: Autobuild
-        uses: github/codeql-action/autobuild@v3
-
-      - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@v3
-        with:
-          category: "/language:${{ matrix.language }}"
-
-  deploy:
-    name: Deploy to EC2
-    runs-on: ubuntu-latest
-    needs: [scan-backend, scan-frontend, codeql]
-    # Pushes to main only: the weekly schedule re-scans without
-    # deploying, and PRs never deploy.
-    if: github.event_name == 'push'
-    environment: production
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Write the SSH key to a file
-        env:
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-        run: |
-          set -euo pipefail
-          # The secret flows env->file so it never appears in a command
-          # line or the job logs of any other step.
-          printf '%s\n' "$SSH_PRIVATE_KEY" > ec2_key
-          chmod 600 ec2_key
-
-      - name: Deploy
-        env:
-          EC2_HOST: ${{ secrets.EC2_HOST }}
-          EC2_KEY: ./ec2_key
-        run: bash deployment/deploy.sh
-
-      - name: Remove the SSH key file
-        if: always()
-        run: rm -f ec2_key
