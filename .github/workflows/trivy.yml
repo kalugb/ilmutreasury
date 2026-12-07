@@ -1,5 +1,5 @@
-# Single CI pipeline: security scans, the Vercel deployment check,
-# and — only when every check passes — the EC2 deploy.
+# Single CI pipeline: security scans, and — only when every check
+# passes — the EC2 deploy.
 #
 # Jobs:
 #   scan-backend / scan-frontend — Trivy image scans of the two images
@@ -10,13 +10,13 @@
 #     fix fail the job.
 #   codeql — code scanning for the JavaScript (frontend) and Python
 #     (backend) in this repo.
-#   vercel — Vercel's own Git-integration deployment of the frontend;
-#     this job polls its check run on the commit until it finishes and
-#     mirrors its verdict.
 #   deploy — only if ALL of the above passed (pushes to main only):
 #     writes the SSH_PRIVATE_KEY secret to a key file and runs
 #     deployment/deploy.sh, which SSHes into the EC2 host, pulls main,
 #     and rebuilds backend + redis via deployment/docker-compose.yml.
+#
+# Vercel deploys the frontend independently via its own Git
+# integration — nothing here waits on or checks it.
 
 name: trivy
 
@@ -162,63 +162,10 @@ jobs:
         with:
           category: "/language:${{ matrix.language }}"
 
-  vercel:
-    name: Vercel deployment check
-    runs-on: ubuntu-latest
-    permissions:
-      checks: read
-      contents: read
-    timeout-minutes: 20
-    # Only meaningful on a push to main — Vercel reports a check run
-    # for production deployments there. PRs deploy previews that this
-    # poll would wait on pointlessly; the weekly schedule has no new
-    # deployment at all.
-    if: github.event_name == 'push'
-    env:
-      GH_TOKEN: ${{ github.token }}
-      COMMIT_SHA: ${{ github.sha }}
-    steps:
-      - name: Wait for the Vercel check run to finish
-        run: |
-          set -euo pipefail
-          deadline=$(( $(date +%s) + 15*60 ))
-          seen=""
-          while : ; do
-            verdict="$(gh api \
-              -H "Accept: application/vnd.github+json" \
-              "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/check-runs" \
-              --jq '[.check_runs[] | select(.app.slug == "vercel")][0].conclusion' \
-              || true)"
-            case "$verdict" in
-              success|neutral|skipped)
-                echo "Vercel check concluded: $verdict"
-                exit 0
-                ;;
-              failure|cancelled|timed_out|action_required)
-                echo "Vercel deployment failed (conclusion: $verdict)." >&2
-                exit 1
-                ;;
-              "")
-                if [ -z "$seen" ]; then
-                  seen=1
-                  echo "Waiting for Vercel to report its check run…"
-                fi
-                ;;
-              *)
-                # conclusion is null while the check is queued/running
-                ;;
-            esac
-            if [ "$(date +%s)" -ge "$deadline" ]; then
-              echo "Timed out after 15 minutes waiting for the Vercel check run." >&2
-              exit 1
-            fi
-            sleep 15
-          done
-
   deploy:
     name: Deploy to EC2
     runs-on: ubuntu-latest
-    needs: [scan-backend, scan-frontend, codeql, vercel]
+    needs: [scan-backend, scan-frontend, codeql]
     # Pushes to main only: the weekly schedule re-scans without
     # deploying, and PRs never deploy.
     if: github.event_name == 'push'
