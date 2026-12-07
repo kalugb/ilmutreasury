@@ -8,6 +8,9 @@
 name: trivy
 
 on:
+  # Reusable entry for the deploy pipeline (deploy.yml) so the scans are
+  # defined in exactly one place.
+  workflow_call:
   push:
     branches: [main]
     paths:
